@@ -85,6 +85,12 @@ describe('Workshop registration handler (idempotent)', () => {
     expect(body.status).toBe('registered');
     expect(body.alreadyRegistered).toBe(false);
     expect(ebSend).toHaveBeenCalledTimes(1);
+
+    // Ensure DynamoDB reserved keyword 'capacity' is aliased as '#capacity'
+    const txCommand = ddbSend.mock.calls[2][0];
+    const updateOp = txCommand.input.TransactItems[3].Update;
+    expect(updateOp.ConditionExpression).toContain('#capacity');
+    expect(updateOp.ExpressionAttributeNames['#capacity']).toBe('capacity');
   });
 
   it('returns idempotent 200 without duplicating when already registered', async () => {

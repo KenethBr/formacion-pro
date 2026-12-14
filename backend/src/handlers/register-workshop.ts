@@ -168,9 +168,10 @@ export async function handler(event: APIGatewayProxyEvent): Promise<APIGatewayPr
               },
               UpdateExpression: 'SET registeredCount = if_not_exists(registeredCount, :zero) + :one, updatedAt = :now',
               ConditionExpression:
-                'attribute_exists(PK) AND #status = :scheduled AND (attribute_not_exists(registeredCount) OR registeredCount < capacity)',
+                'attribute_exists(PK) AND #status = :scheduled AND (attribute_not_exists(registeredCount) OR registeredCount < #capacity)',
               ExpressionAttributeNames: {
                 '#status': 'status',
+                '#capacity': 'capacity',
               },
               ExpressionAttributeValues: {
                 ':zero': 0,
