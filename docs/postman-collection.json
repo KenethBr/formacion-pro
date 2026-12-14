@@ -1,0 +1,117 @@
+{
+  "info": {
+    "name": "FormacionPro Serverless Workshops API",
+    "description": "Coleccion Postman para probar todos los endpoints publicos, de estudiante y de administrador de FormacionPro.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "baseUrl", "value": "https://REPLACE_WITH_CLOUDFRONT_DOMAIN/api" },
+    { "key": "idToken", "value": "PASTE_COGNITO_ID_TOKEN" },
+    { "key": "workshopId", "value": "REPLACE_WITH_WORKSHOP_ID" }
+  ],
+  "item": [
+    {
+      "name": "Health Check (/healthz)",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/healthz"
+      }
+    },
+    {
+      "name": "Listar Talleres (Publico, Paginado)",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/workshops?limit=10"
+      }
+    },
+    {
+      "name": "Listar Talleres por Categoria (GSI2)",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/workshops?category=Cloud&limit=10"
+      }
+    },
+    {
+      "name": "Detalle de Taller (Publico)",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/workshops/{{workshopId}}"
+      }
+    },
+    {
+      "name": "Crear Taller (Admin JWT)",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Authorization", "value": "Bearer {{idToken}}" },
+          { "key": "Content-Type", "value": "application/json" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"name\": \"Arquitectura Serverless en AWS\",\n  \"description\": \"Diseno practico con API Gateway, Lambda, DynamoDB, Cognito y EventBridge.\",\n  \"category\": \"Cloud\",\n  \"location\": \"Online (Sala Virtual 1)\",\n  \"startAt\": \"2026-12-28T15:00:00.000Z\",\n  \"endAt\": \"2026-12-28T17:30:00.000Z\",\n  \"capacity\": 30\n}"
+        },
+        "url": "{{baseUrl}}/workshops"
+      }
+    },
+    {
+      "name": "Actualizar Taller (Admin JWT)",
+      "request": {
+        "method": "PUT",
+        "header": [
+          { "key": "Authorization", "value": "Bearer {{idToken}}" },
+          { "key": "Content-Type", "value": "application/json" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"capacity\": 35,\n  \"location\": \"Auditorio Virtual Principal\"\n}"
+        },
+        "url": "{{baseUrl}}/workshops/{{workshopId}}"
+      }
+    },
+    {
+      "name": "Solicitar URL Firmada S3 para Brochure (Admin JWT)",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Authorization", "value": "Bearer {{idToken}}" },
+          { "key": "Content-Type", "value": "application/json" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"fileName\": \"brochure-serverless.pdf\",\n  \"contentType\": \"application/pdf\"\n}"
+        },
+        "url": "{{baseUrl}}/workshops/{{workshopId}}/brochure-url"
+      }
+    },
+    {
+      "name": "Inscribirse a Taller (Student JWT - Idempotente)",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Authorization", "value": "Bearer {{idToken}}" }
+        ],
+        "url": "{{baseUrl}}/workshops/{{workshopId}}/register"
+      }
+    },
+    {
+      "name": "Mis Inscripciones (Student JWT)",
+      "request": {
+        "method": "GET",
+        "header": [
+          { "key": "Authorization", "value": "Bearer {{idToken}}" }
+        ],
+        "url": "{{baseUrl}}/me/registrations"
+      }
+    },
+    {
+      "name": "Eliminar Taller (Admin JWT)",
+      "request": {
+        "method": "DELETE",
+        "header": [
+          { "key": "Authorization", "value": "Bearer {{idToken}}" }
+        ],
+        "url": "{{baseUrl}}/workshops/{{workshopId}}"
+      }
+    }
+  ]
+}

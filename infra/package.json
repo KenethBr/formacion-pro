@@ -1,0 +1,23 @@
+{
+  "name": "formacion-pro-infra",
+  "version": "1.0.0",
+  "private": true,
+  "description": "AWS CDK TypeScript infrastructure for FormacionPro",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "synth": "cdk synth --strict",
+    "diff:dev": "cdk diff --all -c stage=dev",
+    "deploy:dev": "cdk deploy --all -c stage=dev --require-approval never",
+    "destroy:dev": "cdk destroy --all -c stage=dev --force"
+  },
+  "dependencies": {
+    "aws-cdk-lib": "^2.178.0",
+    "constructs": "^10.4.2"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "esbuild": "^0.25.0",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.3"
+  }
+}

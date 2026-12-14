@@ -1,0 +1,429 @@
+openapi: 3.0.3
+info:
+  title: FormacionPro Serverless Workshops API
+  version: 1.0.0
+  description: >
+    API REST serverless para gestion de talleres de formacion profesional (FormacionPro)
+    desplegada en AWS con API Gateway, Lambda, DynamoDB, S3, Cognito y EventBridge.
+servers:
+  - url: https://{cloudfrontDomain}/api
+    description: Distribucion CloudFront (proxy /api/* hacia API Gateway)
+    variables:
+      cloudfrontDomain:
+        default: dxxxxxxxxxxxx.cloudfront.net
+  - url: https://{apiId}.execute-api.us-east-1.amazonaws.com/api
+    description: Endpoint directo de API Gateway REST (stage api)
+    variables:
+      apiId:
+        default: xxxxxxxxxx
+components:
+  securitySchemes:
+    CognitoJwt:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: ID Token JWT emitido por Amazon Cognito User Pool.
+  schemas:
+    Workshop:
+      type: object
+      required:
+        - id
+        - name
+        - description
+        - category
+        - location
+        - startAt
+        - endAt
+        - status
+        - capacity
+        - registeredCount
+        - createdAt
+        - updatedAt
+      properties:
+        id:
+          type: string
+          example: a1b2c3d4
+        name:
+          type: string
+          minLength: 3
+          maxLength: 120
+          example: Arquitectura Serverless con AWS CDK
+        description:
+          type: string
+          minLength: 10
+          maxLength: 2000
+        category:
+          type: string
+          example: Cloud
+        location:
+          type: string
+          example: Online (Sala Virtual)
+        startAt:
+          type: string
+          format: date-time
+        endAt:
+          type: string
+          format: date-time
+        status:
+          type: string
+          enum: [scheduled, cancelled]
+        capacity:
+          type: integer
+          minimum: 1
+          maximum: 1000
+        registeredCount:
+          type: integer
+          minimum: 0
+        brochureKey:
+          type: string
+        brochureUrl:
+          type: string
+          format: uri
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+    CreateWorkshopInput:
+      type: object
+      required: [name, description, category, location, startAt, endAt, capacity]
+      properties:
+        name:
+          type: string
+          minLength: 3
+          maxLength: 120
+        description:
+          type: string
+          minLength: 10
+          maxLength: 2000
+        category:
+          type: string
+          minLength: 2
+          maxLength: 50
+        location:
+          type: string
+          minLength: 2
+          maxLength: 200
+        startAt:
+          type: string
+          format: date-time
+        endAt:
+          type: string
+          format: date-time
+        status:
+          type: string
+          enum: [scheduled, cancelled]
+          default: scheduled
+        capacity:
+          type: integer
+          minimum: 1
+          maximum: 1000
+    UpdateWorkshopInput:
+      type: object
+      minProperties: 1
+      properties:
+        name:
+          type: string
+        description:
+          type: string
+        category:
+          type: string
+        location:
+          type: string
+        startAt:
+          type: string
+          format: date-time
+        endAt:
+          type: string
+          format: date-time
+        status:
+          type: string
+          enum: [scheduled, cancelled]
+        capacity:
+          type: integer
+          minimum: 1
+          maximum: 1000
+    WorkshopListResponse:
+      type: object
+      required: [items, count, nextCursor]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Workshop'
+        count:
+          type: integer
+        nextCursor:
+          type: string
+          nullable: true
+    RegistrationResponse:
+      type: object
+      required: [status, alreadyRegistered, workshopId, userId]
+      properties:
+        status:
+          type: string
+          example: registered
+        alreadyRegistered:
+          type: boolean
+        workshopId:
+          type: string
+        userId:
+          type: string
+        registeredAt:
+          type: string
+          format: date-time
+    BrochureUrlInput:
+      type: object
+      required: [fileName, contentType]
+      properties:
+        fileName:
+          type: string
+          example: temario-cloud.pdf
+        contentType:
+          type: string
+          enum: [application/pdf, image/png, image/jpeg, image/webp]
+    ProblemDetails:
+      type: object
+      required: [type, title, status, detail]
+      properties:
+        type:
+          type: string
+          format: uri
+        title:
+          type: string
+        status:
+          type: integer
+        detail:
+          type: string
+        instance:
+          type: string
+        errors:
+          type: array
+          items:
+            type: object
+            properties:
+              field:
+                type: string
+              message:
+                type: string
+paths:
+  /healthz:
+    get:
+      summary: Health check para smoke tests post-deploy
+      tags: [Operations]
+      responses:
+        '200':
+          description: Servicio operativo
+  /workshops:
+    get:
+      summary: Lista talleres paginados ordenados por fecha (publico)
+      tags: [Workshops]
+      parameters:
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 50
+            default: 12
+        - name: cursor
+          in: query
+          schema:
+            type: string
+        - name: category
+          in: query
+          schema:
+            type: string
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum: [scheduled, cancelled]
+      responses:
+        '200':
+          description: Lista paginada de talleres
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkshopListResponse'
+        '400':
+          description: Parametro o cursor invalido
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
+    post:
+      summary: Crea un nuevo taller (solo admin)
+      tags: [Workshops]
+      security:
+        - CognitoJwt: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateWorkshopInput'
+      responses:
+        '201':
+          description: Taller creado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Workshop'
+        '401':
+          description: No autenticado
+        '403':
+          description: Se requiere rol admin
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
+        '422':
+          description: Error de validacion
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
+  /workshops/{id}:
+    get:
+      summary: Obtiene el detalle de un taller y URL firmada del brochure (publico)
+      tags: [Workshops]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Detalle del taller
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Workshop'
+        '404':
+          description: Taller no encontrado
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
+    put:
+      summary: Actualiza un taller existente (solo admin)
+      tags: [Workshops]
+      security:
+        - CognitoJwt: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateWorkshopInput'
+      responses:
+        '200':
+          description: Taller actualizado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Workshop'
+        '403':
+          description: Se requiere rol admin
+        '404':
+          description: Taller no encontrado
+        '409':
+          description: Conflicto de capacidad
+    delete:
+      summary: Elimina un taller y sus inscripciones asociadas (solo admin)
+      tags: [Workshops]
+      security:
+        - CognitoJwt: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '204':
+          description: Eliminado correctamente
+        '403':
+          description: Se requiere rol admin
+        '404':
+          description: Taller no encontrado
+  /workshops/{id}/register:
+    post:
+      summary: Inscribe de forma idempotente al estudiante autenticado en un taller
+      tags: [Registrations]
+      security:
+        - CognitoJwt: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '201':
+          description: Inscripcion creada
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RegistrationResponse'
+        '200':
+          description: Ya inscrito previamente (idempotente)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RegistrationResponse'
+        '401':
+          description: No autenticado
+        '404':
+          description: Taller no encontrado
+        '409':
+          description: Taller cancelado o sin cupos
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
+  /workshops/{id}/brochure-url:
+    post:
+      summary: Genera URL firmada temporal de S3 para subir brochure (solo admin)
+      tags: [Workshops]
+      security:
+        - CognitoJwt: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BrochureUrlInput'
+      responses:
+        '200':
+          description: URL firmada PUT generada
+        '403':
+          description: Se requiere rol admin
+        '404':
+          description: Taller no encontrado
+  /me/registrations:
+    get:
+      summary: Lista las inscripciones del usuario autenticado
+      tags: [Registrations]
+      security:
+        - CognitoJwt: []
+      responses:
+        '200':
+          description: Lista de talleres inscritos por el usuario
+        '401':
+          description: No autenticado

@@ -1,0 +1,168 @@
+name: FormacionPro CI/CD
+
+on:
+  push:
+    branches: [dev, main]
+    tags: ['v*']
+  pull_request:
+    branches: [dev, main]
+
+permissions:
+  id-token: write
+  contents: read
+
+env:
+  AWS_REGION: us-east-1
+  NODE_VERSION: '22'
+
+jobs:
+  validate:
+    name: Lint, Tests, Contract & CDK Synth
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: |
+            backend/package.json
+            infra/package.json
+            frontend/package.json
+
+      - name: Install backend dependencies
+        working-directory: backend
+        run: npm install
+
+      - name: Backend typecheck, unit tests & OpenAPI contract tests
+        working-directory: backend
+        run: |
+          npm run typecheck
+          npm test
+
+      - name: Install frontend dependencies & build check
+        working-directory: frontend
+        run: |
+          npm install
+          npm run build
+
+      - name: Install CDK dependencies & synth strict (dev)
+        working-directory: infra
+        run: |
+          npm install
+          npm run typecheck
+          npx cdk synth --strict -c stage=dev
+
+  deploy-dev:
+    name: Deploy to AWS Dev
+    needs: validate
+    if: github.event_name == 'push' && github.ref == 'refs/heads/dev'
+    runs-on: ubuntu-latest
+    environment: development
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: Configure AWS credentials (OIDC)
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_DEPLOY_ROLE_ARN_DEV }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Install dependencies
+        run: |
+          cd backend && npm install
+          cd ../infra && npm install
+          cd ../frontend && npm install
+
+      - name: Deploy CDK stacks (dev)
+        working-directory: infra
+        run: >
+          npx cdk deploy --all
+          -c stage=dev
+          -c enableWaf=false
+          -c alertEmail=${{ secrets.ALERT_EMAIL }}
+          --require-approval never
+          --outputs-file cdk-outputs-dev.json
+
+      - name: Build and publish frontend to S3 + invalidate CloudFront
+        run: |
+          APP_URL=$(jq -r '.["FormacionPro-dev-Frontend"].PublicAppUrl' infra/cdk-outputs-dev.json)
+          BUCKET=$(jq -r '.["FormacionPro-dev-Frontend"].FrontendBucketName' infra/cdk-outputs-dev.json)
+          DIST_ID=$(jq -r '.["FormacionPro-dev-Frontend"].CloudFrontDistributionId' infra/cdk-outputs-dev.json)
+          POOL_ID=$(jq -r '.["FormacionPro-dev-Auth"].UserPoolId' infra/cdk-outputs-dev.json)
+          CLIENT_ID=$(jq -r '.["FormacionPro-dev-Auth"].UserPoolClientId' infra/cdk-outputs-dev.json)
+
+          cd frontend
+          VITE_API_BASE_URL=/api \
+          VITE_AWS_REGION=${{ env.AWS_REGION }} \
+          VITE_COGNITO_USER_POOL_ID="$POOL_ID" \
+          VITE_COGNITO_CLIENT_ID="$CLIENT_ID" \
+          npm run build
+
+          aws s3 sync dist/ "s3://$BUCKET/" --delete
+          aws cloudfront create-invalidation --distribution-id "$DIST_ID" --paths "/*"
+
+          echo "Running post-deploy smoke tests against $APP_URL"
+          curl -fsS "$APP_URL/api/healthz" | grep '"status":"ok"'
+          curl -fsS "$APP_URL/api/workshops" | grep '"items"'
+
+  deploy-prod:
+    name: Deploy to AWS Prod (Manual Approval)
+    needs: validate
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: Configure AWS credentials (OIDC)
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_DEPLOY_ROLE_ARN_PROD }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Install dependencies
+        run: |
+          cd backend && npm install
+          cd ../infra && npm install
+          cd ../frontend && npm install
+
+      - name: Deploy CDK stacks (prod with Canary & WAF)
+        working-directory: infra
+        run: >
+          npx cdk deploy --all
+          -c stage=prod
+          -c enableWaf=true
+          -c alertEmail=${{ secrets.ALERT_EMAIL }}
+          --require-approval never
+          --outputs-file cdk-outputs-prod.json
+
+      - name: Build and publish frontend to S3 + smoke test
+        run: |
+          APP_URL=$(jq -r '.["FormacionPro-prod-Frontend"].PublicAppUrl' infra/cdk-outputs-prod.json)
+          BUCKET=$(jq -r '.["FormacionPro-prod-Frontend"].FrontendBucketName' infra/cdk-outputs-prod.json)
+          DIST_ID=$(jq -r '.["FormacionPro-prod-Frontend"].CloudFrontDistributionId' infra/cdk-outputs-prod.json)
+          POOL_ID=$(jq -r '.["FormacionPro-prod-Auth"].UserPoolId' infra/cdk-outputs-prod.json)
+          CLIENT_ID=$(jq -r '.["FormacionPro-prod-Auth"].UserPoolClientId' infra/cdk-outputs-prod.json)
+
+          cd frontend
+          VITE_API_BASE_URL=/api \
+          VITE_AWS_REGION=${{ env.AWS_REGION }} \
+          VITE_COGNITO_USER_POOL_ID="$POOL_ID" \
+          VITE_COGNITO_CLIENT_ID="$CLIENT_ID" \
+          npm run build
+
+          aws s3 sync dist/ "s3://$BUCKET/" --delete
+          aws cloudfront create-invalidation --distribution-id "$DIST_ID" --paths "/*"
+
+          curl -fsS "$APP_URL/api/healthz" | grep '"status":"ok"'
+          curl -fsS "$APP_URL/api/workshops" | grep '"items"'
