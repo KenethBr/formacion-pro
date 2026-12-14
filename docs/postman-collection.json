@@ -5,9 +5,9 @@
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "variable": [
-    { "key": "baseUrl", "value": "https://REPLACE_WITH_CLOUDFRONT_DOMAIN/api" },
+    { "key": "baseUrl", "value": "https://d2hrm4tb0s3ze9.cloudfront.net/api" },
     { "key": "idToken", "value": "PASTE_COGNITO_ID_TOKEN" },
-    { "key": "workshopId", "value": "REPLACE_WITH_WORKSHOP_ID" }
+    { "key": "workshopId", "value": "fp-cloud-01" }
   ],
   "item": [
     {

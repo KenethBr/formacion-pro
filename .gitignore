@@ -5,6 +5,8 @@ node_modules/
 dist/
 build/
 cdk.out/
+cdk.out.*/
+cdk-outputs-*.json
 *.tsbuildinfo
 
 # Environment & secrets
