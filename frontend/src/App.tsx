@@ -1,12 +1,20 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AdminWorkshopForm } from './components/AdminWorkshopForm';
 import { AuthModal } from './components/AuthModal';
+import { Footer } from './components/Footer';
+import { HeroScene } from './components/HeroScene';
 import { Navbar, type ActiveView } from './components/Navbar';
+import { PixelFxLayer } from './components/PixelFxLayer';
 import { PixelCalendarIcon, PixelPinIcon, PixelPlusIcon } from './components/PixelIcons';
+import { PixelSprite } from './components/PixelSprite';
+import { Ticker } from './components/Ticker';
 import { formatDateRange, WorkshopCard } from './components/WorkshopCard';
 import { WorkshopDetailModal } from './components/WorkshopDetailModal';
-import { api, ApiError, type UserRegistrationItem, type Workshop } from './lib/api';
+import { api, type UserRegistrationItem, type Workshop } from './lib/api';
+import { friendlyApiError } from './lib/apiErrors';
 import { getCurrentUserSession, getFreshIdToken, signOutUser, type AuthSessionUser } from './lib/auth';
+import { useFinePointer, useKonami, useMouseParallax, usePrefersReducedMotion } from './lib/hooks';
+import { categorySprite } from './lib/sprites';
 
 const CATEGORIES = ['ALL', 'Cloud', 'DevOps', 'Backend', 'Frontend', 'Seguridad', 'Datos', 'IA'];
 
@@ -16,8 +24,15 @@ function getInitialTheme(): 'light' | 'dark' {
   return window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
 }
 
+function getInitialFx(): boolean {
+  const saved = window.localStorage.getItem('formacionpro-fx');
+  if (saved === 'false') return false;
+  return true;
+}
+
 export function App() {
   const [theme, setTheme] = useState<'light' | 'dark'>(getInitialTheme);
+  const [fxPref, setFxPref] = useState<boolean>(getInitialFx);
   const [activeView, setActiveView] = useState<ActiveView>('catalog');
   const [user, setUser] = useState<AuthSessionUser | null>(null);
   const [showAuthModal, setShowAuthModal] = useState(false);
@@ -41,10 +56,31 @@ export function App() {
   const [myRegistrations, setMyRegistrations] = useState<UserRegistrationItem[]>([]);
   const [loadingRegistrations, setLoadingRegistrations] = useState(false);
 
+  const [burstTrigger, setBurstTrigger] = useState<{ x: number; y: number; id: number } | null>(null);
+  const [konamiUnlocked, setKonamiUnlocked] = useState(false);
+
+  const catalogRef = useRef<HTMLElement>(null);
+
+  const reducedMotion = usePrefersReducedMotion();
+  const finePointer = useFinePointer();
+  const fxActive = fxPref && !reducedMotion && finePointer;
+
+  useMouseParallax(fxActive);
+
+  useKonami(() => {
+    setKonamiUnlocked(true);
+    setBurstTrigger({ x: window.innerWidth / 2, y: 140, id: Date.now() });
+    window.setTimeout(() => setKonamiUnlocked(false), 6000);
+  });
+
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme);
     window.localStorage.setItem('formacionpro-theme', theme);
   }, [theme]);
+
+  useEffect(() => {
+    window.localStorage.setItem('formacionpro-fx', String(fxPref));
+  }, [fxPref]);
 
   useEffect(() => {
     getCurrentUserSession().then((session) => setUser(session));
@@ -74,7 +110,7 @@ export function App() {
         setWorkshops((prev) => (append ? [...prev, ...res.items] : res.items));
         setNextCursor(res.nextCursor);
       } catch (err) {
-        setErrorMsg(err instanceof ApiError ? err.message : 'No se pudieron cargar los talleres.');
+        setErrorMsg(friendlyApiError(err, 'No se pudieron cargar los talleres.'));
       } finally {
         setLoadingWorkshops(false);
         setLoadingMore(false);
@@ -98,7 +134,7 @@ export function App() {
       const res = await api.myRegistrations(freshToken);
       setMyRegistrations(res.items);
     } catch {
-      // Keep UI responsive even if registrations fetch fails temporarily
+      // Mantiene la interfaz receptiva si falla la consulta de inscripciones
     } finally {
       setLoadingRegistrations(false);
     }
@@ -125,6 +161,21 @@ export function App() {
     );
   }, [workshops, search]);
 
+  const heroStats = useMemo(() => {
+    const activeList = workshops.filter((w) => w.status === 'scheduled');
+    const availableSeats = activeList.reduce((acc, w) => acc + Math.max(0, w.capacity - w.registeredCount), 0);
+    const categories = new Set(workshops.map((w) => w.category.toLowerCase())).size;
+    return {
+      workshopCount: activeList.length,
+      availableSeats,
+      categoryCount: Math.max(categories, 0),
+    };
+  }, [workshops]);
+
+  const triggerBurst = useCallback((x: number, y: number) => {
+    setBurstTrigger({ x, y, id: Date.now() + Math.random() });
+  }, []);
+
   function handleSelectView(view: ActiveView) {
     if (view === 'admin') {
       setCategory('ALL');
@@ -150,7 +201,7 @@ export function App() {
       setConfirmDelete(null);
       await loadWorkshops();
     } catch (err) {
-      setErrorMsg(err instanceof ApiError ? err.message : 'No se pudo eliminar el taller.');
+      setErrorMsg(friendlyApiError(err, 'No se pudo eliminar el taller.'));
     } finally {
       setDeleting(false);
     }
@@ -158,9 +209,14 @@ export function App() {
 
   return (
     <div className="app-shell">
+      <PixelFxLayer enabled={fxActive} burstTrigger={burstTrigger} />
+
       <Navbar
         theme={theme}
         onToggleTheme={() => setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'))}
+        fxEnabled={fxPref}
+        showFxToggle={finePointer && !reducedMotion}
+        onToggleFx={() => setFxPref((prev) => !prev)}
         activeView={activeView}
         onSelectView={handleSelectView}
         user={user}
@@ -168,45 +224,63 @@ export function App() {
         onSignOut={handleSignOut}
       />
 
+      {konamiUnlocked && (
+        <div className="konami-banner" role="status">
+          <PixelSprite name="chispa" size={24} />
+          <span className="pixel-font">MODO RETRO +1UP DESBLOQUEADO</span>
+          <PixelSprite name="sombra" size={24} />
+        </div>
+      )}
+
       <main className="main-content">
         <div className="container">
-          <section className="hero">
-            <div className="hero-top">
-              <div>
-                <h1>FORMACIONPRO // TALLERES</h1>
-                <p>
-                  Plataforma serverless de talleres de formacion profesional sobre AWS (CloudFront + API Gateway +
-                  Lambda + DynamoDB + Cognito + EventBridge).
-                </p>
-              </div>
-              <span className="status-pill" aria-live="polite">
-                <span className={`status-dot ${apiHealth}`} />
-                <span>
-                  API: {apiHealth === 'online' ? 'ONLINE' : apiHealth === 'offline' ? 'OFFLINE' : 'VERIFICANDO'}
-                </span>
-              </span>
-            </div>
-          </section>
+          {activeView === 'catalog' && (
+            <>
+              <HeroScene
+                apiHealth={apiHealth}
+                workshopCount={heroStats.workshopCount}
+                availableSeats={heroStats.availableSeats}
+                categoryCount={heroStats.categoryCount}
+                isAuthenticated={Boolean(user)}
+                onExplore={() => catalogRef.current?.scrollIntoView({ behavior: 'smooth' })}
+                onOpenAuth={() => setShowAuthModal(true)}
+                onBurst={triggerBurst}
+              />
+
+              <Ticker />
+            </>
+          )}
 
           {errorMsg && (
-            <div className="alert alert-error">
+            <div className="alert alert-error" role="alert">
               <span>{errorMsg}</span>
-              <button type="button" className="btn btn-sm" onClick={() => setErrorMsg(null)}>
+              <button type="button" className="btn btn-sm" onClick={() => setErrorMsg(null)} aria-label="Cerrar error">
                 X
               </button>
             </div>
           )}
 
           {activeView === 'catalog' && (
-            <>
-              <section className="toolbar" aria-label="Filtros de talleres">
+            <section ref={catalogRef} id="catalogo-talleres" aria-label="Catálogo de talleres">
+              <div className="section-head">
+                <div>
+                  <h2 className="section-title">CATÁLOGO DE TALLERES</h2>
+                  <p className="section-sub">Filtra por área tecnológica o busca por nombre y modalidad.</p>
+                </div>
+                <span className="badge">
+                  <PixelSprite name="floppy" size={14} />
+                  <span>{visibleWorkshops.length} RESULTADOS</span>
+                </span>
+              </div>
+
+              <div className="toolbar" aria-label="Filtros de talleres">
                 <div className="toolbar-row">
                   <input
                     type="search"
                     className="search-input"
                     value={search}
                     onChange={(e) => setSearch(e.target.value)}
-                    placeholder="Buscar por nombre, ubicacion o tematica..."
+                    placeholder="Buscar por nombre, ubicación o temática..."
                     aria-label="Buscar talleres"
                   />
                   <select
@@ -221,25 +295,36 @@ export function App() {
                   </select>
                 </div>
 
-                <div className="category-strip" role="tablist" aria-label="Categorias">
+                <div className="category-strip" role="tablist" aria-label="Categorías">
                   {CATEGORIES.map((cat) => (
                     <button
                       key={cat}
                       type="button"
+                      role="tab"
+                      aria-selected={category === cat}
                       className={`pill-btn ${category === cat ? 'active' : ''}`}
                       onClick={() => setCategory(cat)}
                     >
-                      {cat === 'ALL' ? 'TODOS' : cat.toUpperCase()}
+                      {cat !== 'ALL' && <PixelSprite name={categorySprite(cat)} size={13} />}
+                      <span>{cat === 'ALL' ? 'TODOS' : cat.toUpperCase()}</span>
                     </button>
                   ))}
                 </div>
-              </section>
+              </div>
 
               {loadingWorkshops ? (
-                <div className="empty-box">Cargando talleres desde DynamoDB...</div>
+                <div className="empty-box">
+                  <div className="empty-mascot">
+                    <PixelSprite name="pc" size={44} />
+                  </div>
+                  <p style={{ margin: '0.75rem 0 0' }}>Cargando talleres desde AWS DynamoDB...</p>
+                </div>
               ) : visibleWorkshops.length === 0 ? (
                 <div className="empty-box">
-                  <p style={{ marginTop: 0 }}>No hay talleres disponibles con los filtros actuales.</p>
+                  <div className="empty-mascot">
+                    <PixelSprite name="sombra" size={48} />
+                  </div>
+                  <p style={{ margin: '0.75rem 0 1rem' }}>No hay talleres disponibles con los filtros actuales.</p>
                   {user?.role === 'admin' && (
                     <button
                       type="button"
@@ -257,11 +342,13 @@ export function App() {
               ) : (
                 <>
                   <div className="workshop-grid">
-                    {visibleWorkshops.map((ws) => (
+                    {visibleWorkshops.map((ws, idx) => (
                       <WorkshopCard
                         key={ws.id}
                         workshop={ws}
+                        index={idx}
                         isRegistered={registeredIds.has(ws.id)}
+                        tiltEnabled={fxActive}
                         onSelect={setSelectedWorkshop}
                       />
                     ))}
@@ -275,19 +362,25 @@ export function App() {
                         disabled={loadingMore}
                         onClick={() => loadWorkshops({ append: true, cursor: nextCursor })}
                       >
-                        {loadingMore ? 'CARGANDO...' : 'CARGAR MAS'}
+                        {loadingMore ? 'CARGANDO...' : 'CARGAR MÁS'}
                       </button>
                     </div>
                   )}
                 </>
               )}
-            </>
+            </section>
           )}
 
           {activeView === 'registrations' && (
             <section>
               <div className="admin-panel-header">
-                <h2 style={{ margin: 0, fontSize: '1rem' }}>MIS CUPOS INSCRITOS</h2>
+                <div className="section-title-with-sprite">
+                  <PixelSprite name="chispa" size={32} />
+                  <div>
+                    <h2 style={{ margin: 0, fontSize: '1rem' }}>MIS CUPOS INSCRITOS</h2>
+                    <p className="section-sub">Tus talleres confirmados en FormaciónPro.</p>
+                  </div>
+                </div>
                 <button type="button" className="btn btn-sm" onClick={loadMyRegistrations}>
                   Actualizar
                 </button>
@@ -297,8 +390,15 @@ export function App() {
                 <div className="empty-box">Cargando tus inscripciones...</div>
               ) : myRegistrations.length === 0 ? (
                 <div className="empty-box">
-                  <p style={{ marginTop: 0 }}>Todavia no estas inscrito en ningun taller.</p>
-                  <button type="button" className="btn btn-primary btn-pixel" onClick={() => setActiveView('catalog')}>
+                  <div className="empty-mascot">
+                    <PixelSprite name="chispa" size={48} />
+                  </div>
+                  <p style={{ margin: '0.75rem 0 1rem' }}>Todavía no estás inscrito en ningún taller.</p>
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-pixel"
+                    onClick={() => setActiveView('catalog')}
+                  >
                     EXPLORAR TALLERES
                   </button>
                 </div>
@@ -307,8 +407,9 @@ export function App() {
                   {myRegistrations.map((reg) => (
                     <article key={reg.workshopId} className="reg-item">
                       <div>
-                        <span className="badge" style={{ marginBottom: '0.4rem' }}>
-                          {reg.category}
+                        <span className="badge badge-category" style={{ marginBottom: '0.4rem' }}>
+                          <PixelSprite name={categorySprite(reg.category)} size={13} />
+                          <span>{reg.category}</span>
                         </span>
                         <h3 style={{ margin: '0.35rem 0', fontSize: '0.85rem' }}>{reg.workshopName}</h3>
                         <div className="meta-row">
@@ -325,26 +426,19 @@ export function App() {
                   ))}
                 </div>
               )}
-
-              {nextCursor && (
-                <div className="load-more-wrap">
-                  <button
-                    type="button"
-                    className="btn btn-pixel"
-                    disabled={loadingMore}
-                    onClick={() => loadWorkshops({ append: true, cursor: nextCursor })}
-                  >
-                    {loadingMore ? 'CARGANDO...' : 'CARGAR MAS'}
-                  </button>
-                </div>
-              )}
             </section>
           )}
 
           {activeView === 'admin' && user?.role === 'admin' && (
             <section>
               <div className="admin-panel-header">
-                <h2 style={{ margin: 0, fontSize: '1rem' }}>PANEL DE ADMINISTRACION</h2>
+                <div className="section-title-with-sprite">
+                  <PixelSprite name="pc" size={34} />
+                  <div>
+                    <h2 style={{ margin: 0, fontSize: '1rem' }}>PANEL DE ADMINISTRACIÓN</h2>
+                    <p className="section-sub">Crea, edita, sube brochures y gestiona cupos.</p>
+                  </div>
+                </div>
                 <button
                   type="button"
                   className="btn btn-primary btn-pixel"
@@ -359,16 +453,21 @@ export function App() {
               </div>
 
               {workshops.length === 0 ? (
-                <div className="empty-box">Aun no has creado talleres.</div>
+                <div className="empty-box">Aún no has creado talleres.</div>
               ) : (
                 <div className="reg-list">
                   {workshops.map((ws) => (
                     <article key={ws.id} className="reg-item">
                       <div>
                         <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap', marginBottom: '0.4rem' }}>
-                          <span className="badge">{ws.category}</span>
-                          <span className={`badge ${ws.status === 'scheduled' ? 'badge-scheduled' : 'badge-cancelled'}`}>
-                            {ws.status.toUpperCase()}
+                          <span className="badge badge-category">
+                            <PixelSprite name={categorySprite(ws.category)} size={13} />
+                            <span>{ws.category}</span>
+                          </span>
+                          <span
+                            className={`badge ${ws.status === 'scheduled' ? 'badge-scheduled' : 'badge-cancelled'}`}
+                          >
+                            {ws.status === 'scheduled' ? 'ACTIVO' : 'CANCELADO'}
                           </span>
                           <span className="badge">
                             {ws.registeredCount}/{ws.capacity} CUPOS
@@ -413,7 +512,7 @@ export function App() {
                     disabled={loadingMore}
                     onClick={() => loadWorkshops({ append: true, cursor: nextCursor })}
                   >
-                    {loadingMore ? 'CARGANDO...' : 'CARGAR MAS'}
+                    {loadingMore ? 'CARGANDO...' : 'CARGAR MÁS'}
                   </button>
                 </div>
               )}
@@ -422,12 +521,14 @@ export function App() {
         </div>
       </main>
 
-      <footer className="footer">
-        <div className="container footer-inner">
-          <span>FORMACIONPRO // AWS SERVERLESS ARCHITECTURE</span>
-          <span>MODO: {theme.toUpperCase()} | RESPONSIVE 8-BIT UI</span>
-        </div>
-      </footer>
+      <Footer
+        theme={theme}
+        onToggleTheme={() => setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'))}
+        onSelectView={handleSelectView}
+        onSelectCategory={setCategory}
+        onOpenAuth={() => setShowAuthModal(true)}
+        isAuthenticated={Boolean(user)}
+      />
 
       {selectedWorkshop && (
         <WorkshopDetailModal
@@ -443,6 +544,7 @@ export function App() {
             loadWorkshops();
             loadMyRegistrations();
           }}
+          onBurst={triggerBurst}
         />
       )}
 
@@ -451,6 +553,7 @@ export function App() {
           onClose={() => setShowAuthModal(false)}
           onAuthenticated={(loggedUser) => {
             setUser(loggedUser);
+            triggerBurst(window.innerWidth / 2, 180);
           }}
         />
       )}
@@ -470,16 +573,24 @@ export function App() {
       )}
 
       {confirmDelete && (
-        <div className="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="delete-modal-title">
+        <div
+          className="modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="delete-modal-title"
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !deleting) setConfirmDelete(null);
+          }}
+        >
           <div className="modal-panel" style={{ maxWidth: '460px' }}>
             <div className="modal-header">
               <h2 id="delete-modal-title">ELIMINAR TALLER</h2>
-              <button type="button" className="btn btn-sm" onClick={() => setConfirmDelete(null)}>
+              <button type="button" className="btn btn-sm" onClick={() => setConfirmDelete(null)} disabled={deleting}>
                 X
               </button>
             </div>
             <p style={{ marginTop: 0 }}>
-              Confirmas que deseas eliminar permanentemente <strong>{confirmDelete.name}</strong> y sus registros
+              ¿Confirmas que deseas eliminar permanentemente <strong>{confirmDelete.name}</strong> y sus registros
               asociados?
             </p>
             <div className="modal-footer">
@@ -492,7 +603,7 @@ export function App() {
                 onClick={handleConfirmDelete}
                 disabled={deleting}
               >
-                {deleting ? 'ELIMINANDO...' : 'SI, ELIMINAR'}
+                {deleting ? 'ELIMINANDO...' : 'SÍ, ELIMINAR'}
               </button>
             </div>
           </div>

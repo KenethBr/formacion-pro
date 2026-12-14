@@ -1,7 +1,10 @@
-import { useEffect, useState } from 'react';
-import { api, ApiError, type Workshop } from '../lib/api';
+import { useEffect, useState, type MouseEvent } from 'react';
+import { api, type Workshop } from '../lib/api';
+import { friendlyApiError } from '../lib/apiErrors';
 import { getFreshIdToken, type AuthSessionUser } from '../lib/auth';
+import { categorySprite } from '../lib/sprites';
 import { PixelCalendarIcon, PixelCheckIcon, PixelDownloadIcon, PixelPinIcon } from './PixelIcons';
+import { PixelSprite } from './PixelSprite';
 import { formatDateRange } from './WorkshopCard';
 
 interface WorkshopDetailModalProps {
@@ -11,6 +14,7 @@ interface WorkshopDetailModalProps {
   onClose: () => void;
   onRequireAuth: () => void;
   onRegistered: (workshopId: string) => void;
+  onBurst?: (x: number, y: number) => void;
 }
 
 export function WorkshopDetailModal({
@@ -20,6 +24,7 @@ export function WorkshopDetailModal({
   onClose,
   onRequireAuth,
   onRegistered,
+  onBurst,
 }: WorkshopDetailModalProps) {
   const [detail, setDetail] = useState<Workshop>(workshop);
   const [loadingDetail, setLoadingDetail] = useState(true);
@@ -35,7 +40,7 @@ export function WorkshopDetailModal({
         if (active) setDetail(fresh);
       })
       .catch(() => {
-        // Fallback to card snapshot if detail refresh fails
+        // Mantiene la vista previa si falla el refresco
       })
       .finally(() => {
         if (active) setLoadingDetail(false);
@@ -48,20 +53,23 @@ export function WorkshopDetailModal({
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape' && !registering) onClose();
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [onClose]);
+  }, [onClose, registering]);
 
   const isFull = detail.registeredCount >= detail.capacity;
   const isCancelled = detail.status === 'cancelled';
 
-  async function handleRegister() {
+  async function handleRegister(e: MouseEvent<HTMLButtonElement>) {
     if (!user) {
       onRequireAuth();
       return;
     }
+
+    const clickX = e.clientX;
+    const clickY = e.clientY;
 
     setRegistering(true);
     setFeedback(null);
@@ -69,40 +77,56 @@ export function WorkshopDetailModal({
       const freshToken = (await getFreshIdToken()) || user.idToken;
       const res = await api.registerWorkshop(detail.id, freshToken);
       if (res.alreadyRegistered) {
-        setFeedback({ type: 'success', text: 'Ya estabas inscrito en este taller (registro idempotente confirmado).' });
+        setFeedback({ type: 'success', text: 'Ya estabas inscrito en este taller.' });
       } else {
         setDetail((prev) => ({ ...prev, registeredCount: prev.registeredCount + 1 }));
-        setFeedback({ type: 'success', text: 'Inscripcion confirmada. Recibiras notificacion y recordatorio 24h antes.' });
+        setFeedback({
+          type: 'success',
+          text: 'Inscripción confirmada. Recibirás confirmación y recordatorio 24 horas antes.',
+        });
+        onBurst?.(clickX, clickY);
       }
       onRegistered(detail.id);
     } catch (err) {
-      const msg = err instanceof ApiError ? err.message : 'No se pudo completar la inscripcion.';
-      setFeedback({ type: 'error', text: msg });
+      setFeedback({ type: 'error', text: friendlyApiError(err, 'No se pudo completar la inscripción.') });
     } finally {
       setRegistering(false);
     }
   }
 
   return (
-    <div className="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="workshop-modal-title">
+    <div
+      className="modal-backdrop"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="workshop-modal-title"
+      onClick={(e) => {
+        if (e.target === e.currentTarget && !registering) onClose();
+      }}
+    >
       <div className="modal-panel">
         <div className="modal-header">
-          <div>
-            <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap', marginBottom: '0.5rem' }}>
-              <span className="badge">{detail.category}</span>
-              <span className={`badge ${isCancelled ? 'badge-cancelled' : 'badge-scheduled'}`}>
-                {isCancelled ? 'CANCELADO' : 'ACTIVO'}
-              </span>
+          <div className="modal-title-group">
+            <span className="modal-mascot" aria-hidden="true">
+              <PixelSprite name={categorySprite(detail.category)} size={32} />
+            </span>
+            <div>
+              <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap', marginBottom: '0.45rem' }}>
+                <span className="badge">{detail.category}</span>
+                <span className={`badge ${isCancelled ? 'badge-cancelled' : 'badge-scheduled'}`}>
+                  {isCancelled ? 'CANCELADO' : 'ACTIVO'}
+                </span>
+              </div>
+              <h2 id="workshop-modal-title">{detail.name}</h2>
             </div>
-            <h2 id="workshop-modal-title">{detail.name}</h2>
           </div>
-          <button type="button" className="btn btn-sm" onClick={onClose} aria-label="Cerrar">
+          <button type="button" className="btn btn-sm" onClick={onClose} disabled={registering} aria-label="Cerrar">
             X
           </button>
         </div>
 
         {feedback && (
-          <div className={`alert ${feedback.type === 'success' ? 'alert-success' : 'alert-error'}`}>
+          <div className={`alert ${feedback.type === 'success' ? 'alert-success' : 'alert-error'}`} role="alert">
             <span>{feedback.text}</span>
           </div>
         )}
@@ -141,14 +165,14 @@ export function WorkshopDetailModal({
         )}
 
         <div className="modal-footer">
-          <button type="button" className="btn" onClick={onClose}>
+          <button type="button" className="btn" onClick={onClose} disabled={registering}>
             Cerrar
           </button>
 
           {isRegistered ? (
             <button type="button" className="btn btn-primary" disabled>
               <PixelCheckIcon />
-              <span>Ya estas inscrito</span>
+              <span>Ya estás inscrito</span>
             </button>
           ) : (
             <button

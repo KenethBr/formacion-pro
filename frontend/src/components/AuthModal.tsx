@@ -1,11 +1,16 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import {
   confirmSignUpUser,
+  resendConfirmationCode,
   signInUser,
   signUpUser,
   type AuthSessionUser,
 } from '../lib/auth';
+import { translateAuthError, type AuthField } from '../lib/authErrors';
 import { isCognitoConfigured } from '../lib/config';
+import { evaluatePassword, passwordErrorMessage } from '../lib/passwordRules';
+import { PasswordInput } from './PasswordInput';
+import { PixelSprite } from './PixelSprite';
 
 type AuthMode = 'login' | 'signup' | 'confirm';
 
@@ -14,35 +19,44 @@ interface AuthModalProps {
   onAuthenticated: (user: AuthSessionUser) => void;
 }
 
-function mapAuthError(err: unknown): string {
-  const msg = err instanceof Error ? err.message : String(err);
-  if (msg.includes('UserNotConfirmedException')) {
-    return 'Tu cuenta aun no esta confirmada. Ingresa el codigo enviado a tu correo en la pestana Confirmar.';
-  }
-  if (msg.includes('NotAuthorizedException')) {
-    return 'Correo o contrasena incorrectos.';
-  }
-  if (msg.includes('UsernameExistsException')) {
-    return 'Ya existe una cuenta registrada con ese correo.';
-  }
-  if (msg.includes('InvalidPasswordException')) {
-    return 'La contrasena debe tener minimo 8 caracteres, mayuscula, minuscula, numero y simbolo.';
-  }
-  if (msg.includes('CodeMismatchException')) {
-    return 'El codigo de verificacion no coincide.';
-  }
-  return msg || 'No se pudo completar la autenticacion.';
-}
+type FieldErrors = Partial<Record<AuthField, string>>;
+
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+const STRENGTH_LABELS = [
+  'Sin contraseña',
+  'Muy débil',
+  'Débil',
+  'Media',
+  'Casi lista',
+  'Segura',
+] as const;
 
 export function AuthModal({ onClose, onAuthenticated }: AuthModalProps) {
   const [mode, setMode] = useState<AuthMode>('login');
   const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('');
   const [fullName, setFullName] = useState('');
+  const [password, setPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
   const [code, setCode] = useState('');
+
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [resending, setResending] = useState(false);
+  const [resendCooldown, setResendCooldown] = useState(0);
+
+  const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
+  const [invalidFields, setInvalidFields] = useState<Set<AuthField>>(new Set());
+  const [bannerError, setBannerError] = useState<string | null>(null);
   const [info, setInfo] = useState<string | null>(null);
+  const [touchedPassword, setTouchedPassword] = useState(false);
+
+  const emailRef = useRef<HTMLInputElement>(null);
+  const nameRef = useRef<HTMLInputElement>(null);
+  const passwordRef = useRef<HTMLInputElement>(null);
+  const confirmPasswordRef = useRef<HTMLInputElement>(null);
+  const codeRef = useRef<HTMLInputElement>(null);
+
+  const pwdEval = useMemo(() => evaluatePassword(password), [password]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -52,12 +66,122 @@ export function AuthModal({ onClose, onAuthenticated }: AuthModalProps) {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [onClose, busy]);
 
+  useEffect(() => {
+    if (resendCooldown <= 0) return;
+    const t = window.setTimeout(() => setResendCooldown((c) => Math.max(0, c - 1)), 1000);
+    return () => window.clearTimeout(t);
+  }, [resendCooldown]);
+
+  function clearFieldError(field: AuthField) {
+    setFieldErrors((prev) => {
+      if (!prev[field]) return prev;
+      const next = { ...prev };
+      delete next[field];
+      return next;
+    });
+    setInvalidFields((prev) => {
+      if (!prev.has(field)) return prev;
+      const next = new Set(prev);
+      next.delete(field);
+      return next;
+    });
+  }
+
+  function switchMode(nextMode: AuthMode) {
+    setMode(nextMode);
+    setFieldErrors({});
+    setInvalidFields(new Set());
+    setBannerError(null);
+    setInfo(null);
+    setTouchedPassword(false);
+  }
+
+  function focusFirstInvalid(fields: AuthField[]) {
+    const first = fields[0];
+    if (first === 'email') emailRef.current?.focus();
+    else if (first === 'name') nameRef.current?.focus();
+    else if (first === 'password') passwordRef.current?.focus();
+    else if (first === 'confirmPassword') confirmPasswordRef.current?.focus();
+    else if (first === 'code') codeRef.current?.focus();
+  }
+
+  function validateForm(): boolean {
+    const errors: FieldErrors = {};
+    const order: AuthField[] = [];
+    const normalizedEmail = email.trim();
+
+    if (!normalizedEmail) {
+      errors.email = 'Escribe tu correo electrónico.';
+      order.push('email');
+    } else if (!EMAIL_RE.test(normalizedEmail)) {
+      errors.email = 'El formato del correo no es válido (ejemplo: nombre@correo.com).';
+      order.push('email');
+    }
+
+    if (mode === 'signup') {
+      if (!fullName.trim() || fullName.trim().length < 2) {
+        errors.name = 'Escribe tu nombre completo (mínimo 2 caracteres).';
+        order.push('name');
+      }
+
+      const pwdErr = passwordErrorMessage(password);
+      if (pwdErr) {
+        errors.password = pwdErr;
+        order.push('password');
+      }
+
+      if (!confirmPassword) {
+        errors.confirmPassword = 'Repite tu contraseña para confirmarla.';
+        order.push('confirmPassword');
+      } else if (confirmPassword !== password) {
+        errors.confirmPassword = 'Las contraseñas no coinciden.';
+        order.push('confirmPassword');
+      }
+    }
+
+    if (mode === 'login') {
+      if (!password) {
+        errors.password = 'Escribe tu contraseña.';
+        order.push('password');
+      }
+    }
+
+    if (mode === 'confirm') {
+      const cleanCode = code.trim();
+      if (!cleanCode) {
+        errors.code = 'Escribe el código de 6 dígitos que enviamos a tu correo.';
+        order.push('code');
+      } else if (!/^\d{6}$/.test(cleanCode)) {
+        errors.code = 'El código debe tener exactamente 6 números.';
+        order.push('code');
+      }
+    }
+
+    setFieldErrors(errors);
+    setInvalidFields(new Set(order));
+
+    if (order.length > 0) {
+      setBannerError(
+        order.length === 1
+          ? errors[order[0]] || 'Revisa el campo marcado en rojo.'
+          : 'Revisa los campos marcados en rojo antes de continuar.'
+      );
+      focusFirstInvalid(order);
+      return false;
+    }
+
+    setBannerError(null);
+    return true;
+  }
+
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
-    setError(null);
     setInfo(null);
-    setBusy(true);
+    if (mode === 'signup') setTouchedPassword(true);
 
+    if (!validateForm()) return;
+
+    setBusy(true);
     try {
       if (mode === 'login') {
         const user = await signInUser(email, password);
@@ -65,144 +189,359 @@ export function AuthModal({ onClose, onAuthenticated }: AuthModalProps) {
         onClose();
       } else if (mode === 'signup') {
         await signUpUser(email, password, fullName);
-        setInfo('Cuenta creada. Revisa tu correo e ingresa el codigo de verificacion.');
+        setFieldErrors({});
+        setInvalidFields(new Set());
+        setBannerError(null);
+        setInfo('Cuenta creada correctamente. Revisa tu correo e ingresa el código de 6 dígitos.');
         setMode('confirm');
       } else {
         await confirmSignUpUser(email, code);
-        setInfo('Cuenta verificada correctamente. Ahora puedes iniciar sesion.');
+        setFieldErrors({});
+        setInvalidFields(new Set());
+        setBannerError(null);
+        setInfo('Cuenta verificada. Ya puedes iniciar sesión con tu correo y contraseña.');
         setMode('login');
       }
     } catch (err) {
-      setError(mapAuthError(err));
+      const translated = translateAuthError(err, mode);
+      if (translated.needsConfirmation) {
+        setMode('confirm');
+        setFieldErrors({});
+        setInvalidFields(new Set());
+        setBannerError(null);
+        setInfo(translated.message);
+        return;
+      }
+
+      if (translated.fields.length === 1) {
+        const onlyField = translated.fields[0];
+        setFieldErrors({ [onlyField]: translated.message });
+        setInvalidFields(new Set([onlyField]));
+        setBannerError(null);
+        focusFirstInvalid([onlyField]);
+      } else if (translated.fields.length > 1) {
+        setFieldErrors({});
+        setInvalidFields(new Set(translated.fields));
+        setBannerError(translated.message);
+        focusFirstInvalid(translated.fields);
+      } else {
+        setFieldErrors({});
+        setInvalidFields(new Set());
+        setBannerError(translated.message);
+      }
     } finally {
       setBusy(false);
     }
   }
 
+  async function handleResendCode() {
+    const normalizedEmail = email.trim();
+    if (!normalizedEmail || !EMAIL_RE.test(normalizedEmail)) {
+      setFieldErrors({ email: 'Escribe un correo válido para reenviar el código.' });
+      setInvalidFields(new Set(['email']));
+      emailRef.current?.focus();
+      return;
+    }
+
+    setResending(true);
+    setBannerError(null);
+    setInfo(null);
+    try {
+      await resendConfirmationCode(normalizedEmail);
+      setInfo('Enviamos un nuevo código a tu correo. Revisa también la carpeta de spam.');
+      setResendCooldown(30);
+    } catch (err) {
+      const translated = translateAuthError(err, 'resend');
+      setBannerError(translated.message);
+    } finally {
+      setResending(false);
+    }
+  }
+
+  const isEmailInvalid = invalidFields.has('email') || Boolean(fieldErrors.email);
+  const isNameInvalid = invalidFields.has('name') || Boolean(fieldErrors.name);
+  const isPasswordInvalid =
+    invalidFields.has('password') ||
+    Boolean(fieldErrors.password) ||
+    (mode === 'signup' && touchedPassword && password.length > 0 && !pwdEval.valid);
+  const isConfirmInvalid = invalidFields.has('confirmPassword') || Boolean(fieldErrors.confirmPassword);
+  const isCodeInvalid = invalidFields.has('code') || Boolean(fieldErrors.code);
+
+  const livePasswordError =
+    fieldErrors.password ||
+    (mode === 'signup' && touchedPassword && password.length > 0 ? passwordErrorMessage(password) : undefined);
+
   return (
-    <div className="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="auth-modal-title">
-      <div className="modal-panel">
+    <div
+      className="modal-backdrop"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="auth-modal-title"
+      onClick={(e) => {
+        if (e.target === e.currentTarget && !busy) onClose();
+      }}
+    >
+      <div className="modal-panel modal-auth">
         <div className="modal-header">
-          <h2 id="auth-modal-title">ACCESO COGNITO</h2>
-          <button type="button" className="btn btn-sm" onClick={onClose} aria-label="Cerrar">
+          <div className="modal-title-group">
+            <span className="modal-mascot" aria-hidden="true">
+              <PixelSprite name={mode === 'signup' ? 'chispa' : mode === 'confirm' ? 'floppy' : 'sombra'} size={34} />
+            </span>
+            <div>
+              <h2 id="auth-modal-title">
+                {mode === 'login' ? 'INICIAR SESIÓN' : mode === 'signup' ? 'CREAR CUENTA' : 'CONFIRMAR CORREO'}
+              </h2>
+              <p className="modal-subtitle">
+                {mode === 'login'
+                  ? 'Accede con tu cuenta de FormaciónPro (AWS Cognito).'
+                  : mode === 'signup'
+                    ? 'Regístrate para inscribirte en los talleres disponibles.'
+                    : 'Ingresa el código de 6 dígitos enviado a tu correo.'}
+              </p>
+            </div>
+          </div>
+          <button type="button" className="btn btn-sm" onClick={onClose} disabled={busy} aria-label="Cerrar">
             X
           </button>
         </div>
 
         {!isCognitoConfigured() && (
-          <div className="alert alert-error">
-            <span>Faltan variables VITE_COGNITO_USER_POOL_ID y VITE_COGNITO_CLIENT_ID en el entorno.</span>
+          <div className="alert alert-error" role="alert">
+            <span>El servicio de autenticación no está configurado en este entorno.</span>
           </div>
         )}
 
-        <div className="tab-strip">
+        <div className="tab-strip" role="tablist" aria-label="Opciones de acceso">
           <button
             type="button"
+            role="tab"
+            aria-selected={mode === 'login'}
             className={`btn btn-sm ${mode === 'login' ? 'btn-active' : ''}`}
-            onClick={() => {
-              setMode('login');
-              setError(null);
-            }}
+            onClick={() => switchMode('login')}
           >
             Entrar
           </button>
           <button
             type="button"
+            role="tab"
+            aria-selected={mode === 'signup'}
             className={`btn btn-sm ${mode === 'signup' ? 'btn-active' : ''}`}
-            onClick={() => {
-              setMode('signup');
-              setError(null);
-            }}
+            onClick={() => switchMode('signup')}
           >
             Registro
           </button>
           <button
             type="button"
+            role="tab"
+            aria-selected={mode === 'confirm'}
             className={`btn btn-sm ${mode === 'confirm' ? 'btn-active' : ''}`}
-            onClick={() => {
-              setMode('confirm');
-              setError(null);
-            }}
+            onClick={() => switchMode('confirm')}
           >
             Confirmar
           </button>
         </div>
 
-        {error && (
-          <div className="alert alert-error">
-            <span>{error}</span>
+        {bannerError && (
+          <div className="alert alert-error" role="alert">
+            <span>{bannerError}</span>
           </div>
         )}
 
         {info && (
-          <div className="alert alert-success">
+          <div className="alert alert-success" role="status">
             <span>{info}</span>
           </div>
         )}
 
-        <form className="form-grid" onSubmit={handleSubmit}>
+        <form className="form-grid" onSubmit={handleSubmit} noValidate>
           <div className="field">
-            <label htmlFor="auth-email">Correo electronico</label>
+            <label htmlFor="auth-email">Correo electrónico</label>
             <input
+              ref={emailRef}
               id="auth-email"
               type="email"
-              required
               autoComplete="email"
+              className={isEmailInvalid ? 'is-invalid' : undefined}
+              aria-invalid={isEmailInvalid ? 'true' : undefined}
+              aria-describedby={fieldErrors.email ? 'auth-email-err' : undefined}
               value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              placeholder="usuario@correo.com"
+              onChange={(e) => {
+                setEmail(e.target.value);
+                clearFieldError('email');
+              }}
+              placeholder="tu-correo@uip.pa"
             />
+            {fieldErrors.email && (
+              <span id="auth-email-err" className="field-error" role="alert">
+                {fieldErrors.email}
+              </span>
+            )}
           </div>
 
           {mode === 'signup' && (
             <div className="field">
               <label htmlFor="auth-name">Nombre completo</label>
               <input
+                ref={nameRef}
                 id="auth-name"
                 type="text"
-                required
+                autoComplete="name"
+                className={isNameInvalid ? 'is-invalid' : undefined}
+                aria-invalid={isNameInvalid ? 'true' : undefined}
+                aria-describedby={fieldErrors.name ? 'auth-name-err' : undefined}
                 value={fullName}
-                onChange={(e) => setFullName(e.target.value)}
-                placeholder="Tu nombre"
+                onChange={(e) => {
+                  setFullName(e.target.value);
+                  clearFieldError('name');
+                }}
+                placeholder="Ej. Keneth Bravo"
               />
+              {fieldErrors.name && (
+                <span id="auth-name-err" className="field-error" role="alert">
+                  {fieldErrors.name}
+                </span>
+              )}
             </div>
           )}
 
           {(mode === 'login' || mode === 'signup') && (
             <div className="field">
-              <label htmlFor="auth-password">Contrasena</label>
-              <input
+              <label htmlFor="auth-password">Contraseña</label>
+              <PasswordInput
+                ref={passwordRef}
                 id="auth-password"
-                type="password"
-                required
-                minLength={8}
-                autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
                 value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder="Min. 8 chars (Aa1!)"
+                onChange={(val) => {
+                  setPassword(val);
+                  clearFieldError('password');
+                }}
+                onBlur={() => {
+                  if (mode === 'signup' && password.length > 0) setTouchedPassword(true);
+                }}
+                autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
+                placeholder={mode === 'login' ? 'Escribe tu contraseña' : 'Mín. 8 chars con Aa1!'}
+                invalid={isPasswordInvalid}
+                describedBy={
+                  [
+                    livePasswordError ? 'auth-password-err' : '',
+                    mode === 'signup' ? 'auth-password-rules' : '',
+                  ]
+                    .filter(Boolean)
+                    .join(' ') || undefined
+                }
+                disabled={busy}
               />
+
+              {livePasswordError && (
+                <span id="auth-password-err" className="field-error" role="alert">
+                  {livePasswordError}
+                </span>
+              )}
+
               {mode === 'signup' && (
-                <span className="field-hint">Debe incluir mayuscula, minuscula, numero y simbolo.</span>
+                <div id="auth-password-rules" className="pwd-checklist">
+                  <div className="pwd-meter-header">
+                    <span>Seguridad de contraseña</span>
+                    <strong className={`pwd-strength-level level-${pwdEval.score}`}>
+                      {STRENGTH_LABELS[pwdEval.score]} ({pwdEval.score}/5)
+                    </strong>
+                  </div>
+                  <div className="pwd-meter" aria-hidden="true">
+                    {[1, 2, 3, 4, 5].map((seg) => (
+                      <span
+                        key={seg}
+                        className={`pwd-meter-seg ${pwdEval.score >= seg ? `filled level-${pwdEval.score}` : ''}`}
+                      />
+                    ))}
+                  </div>
+                  <ul className="pwd-rules-list">
+                    {pwdEval.results.map((rule) => (
+                      <li
+                        key={rule.id}
+                        className={`pwd-rule ${rule.ok ? 'ok' : touchedPassword || password.length > 0 ? 'missing' : ''}`}
+                      >
+                        <span className="pwd-rule-mark" aria-hidden="true">
+                          {rule.ok ? '[OK]' : '[  ]'}
+                        </span>
+                        <span>{rule.label}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+            </div>
+          )}
+
+          {mode === 'signup' && (
+            <div className="field">
+              <label htmlFor="auth-confirm-password">Confirmar contraseña</label>
+              <PasswordInput
+                ref={confirmPasswordRef}
+                id="auth-confirm-password"
+                value={confirmPassword}
+                onChange={(val) => {
+                  setConfirmPassword(val);
+                  clearFieldError('confirmPassword');
+                }}
+                autoComplete="new-password"
+                placeholder="Vuelve a escribir tu contraseña"
+                invalid={isConfirmInvalid}
+                describedBy={fieldErrors.confirmPassword ? 'auth-confirm-err' : undefined}
+                disabled={busy}
+              />
+              {fieldErrors.confirmPassword && (
+                <span id="auth-confirm-err" className="field-error" role="alert">
+                  {fieldErrors.confirmPassword}
+                </span>
               )}
             </div>
           )}
 
           {mode === 'confirm' && (
             <div className="field">
-              <label htmlFor="auth-code">Codigo de verificacion</label>
+              <label htmlFor="auth-code">Código de verificación</label>
               <input
+                ref={codeRef}
                 id="auth-code"
                 type="text"
-                required
+                inputMode="numeric"
+                autoComplete="one-time-code"
+                maxLength={6}
+                className={isCodeInvalid ? 'is-invalid' : undefined}
+                aria-invalid={isCodeInvalid ? 'true' : undefined}
+                aria-describedby={fieldErrors.code ? 'auth-code-err' : undefined}
                 value={code}
-                onChange={(e) => setCode(e.target.value)}
+                onChange={(e) => {
+                  setCode(e.target.value.replace(/\D/g, '').slice(0, 6));
+                  clearFieldError('code');
+                }}
                 placeholder="123456"
               />
+              {fieldErrors.code && (
+                <span id="auth-code-err" className="field-error" role="alert">
+                  {fieldErrors.code}
+                </span>
+              )}
+              <div className="resend-row">
+                <span className="field-hint">¿No recibiste el correo?</span>
+                <button
+                  type="button"
+                  className="btn-link"
+                  onClick={handleResendCode}
+                  disabled={resending || resendCooldown > 0}
+                >
+                  {resending
+                    ? 'Enviando...'
+                    : resendCooldown > 0
+                      ? `Reenviar en ${resendCooldown}s`
+                      : 'Reenviar código'}
+                </button>
+              </div>
             </div>
           )}
 
           <div className="modal-footer">
-            <button type="button" className="btn" onClick={onClose}>
+            <button type="button" className="btn" onClick={onClose} disabled={busy}>
               Cancelar
             </button>
             <button
@@ -213,7 +552,7 @@ export function AuthModal({ onClose, onAuthenticated }: AuthModalProps) {
               {busy
                 ? 'ENVIANDO...'
                 : mode === 'login'
-                  ? 'INICIAR SESION'
+                  ? 'INICIAR SESIÓN'
                   : mode === 'signup'
                     ? 'CREAR CUENTA'
                     : 'VERIFICAR'}

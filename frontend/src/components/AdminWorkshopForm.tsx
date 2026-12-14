@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { api, ApiError, type Workshop, type WorkshopInput, type WorkshopStatus } from '../lib/api';
+import { friendlyApiError, translateFieldErrors } from '../lib/apiErrors';
 import { getFreshIdToken } from '../lib/auth';
 
 interface AdminWorkshopFormProps {
@@ -24,15 +25,14 @@ export function AdminWorkshopForm({ initial, token, onClose, onSaved }: AdminWor
   const [location, setLocation] = useState(initial?.location || 'Online (Sala Virtual)');
   const [startLocal, setStartLocal] = useState(toLocalDateTimeInput(initial?.startAt));
   const [endLocal, setEndLocal] = useState(
-    toLocalDateTimeInput(
-      initial?.endAt || new Date(Date.now() + 50 * 60 * 60 * 1000).toISOString()
-    )
+    toLocalDateTimeInput(initial?.endAt || new Date(Date.now() + 50 * 60 * 60 * 1000).toISOString())
   );
   const [capacity, setCapacity] = useState(String(initial?.capacity || 25));
   const [status, setStatus] = useState<WorkshopStatus>(initial?.status || 'scheduled');
   const [brochureFile, setBrochureFile] = useState<File | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -42,26 +42,45 @@ export function AdminWorkshopForm({ initial, token, onClose, onSaved }: AdminWor
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [onClose, submitting]);
 
+  function clearField(field: string) {
+    setFieldErrors((prev) => {
+      if (!prev[field]) return prev;
+      const next = { ...prev };
+      delete next[field];
+      return next;
+    });
+  }
+
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
     setError(null);
+    const localErrors: Record<string, string> = {};
+
+    if (name.trim().length < 3) localErrors.name = 'El nombre debe tener al menos 3 caracteres.';
+    if (description.trim().length < 10) localErrors.description = 'La descripción debe tener al menos 10 caracteres.';
+    if (location.trim().length < 2) localErrors.location = 'Indica la ubicación del taller.';
 
     const startDate = new Date(startLocal);
     const endDate = new Date(endLocal);
-    if (Number.isNaN(startDate.getTime()) || Number.isNaN(endDate.getTime())) {
-      setError('Ingresa fechas de inicio y fin validas.');
-      return;
-    }
-    if (endDate <= startDate) {
-      setError('La fecha de fin debe ser posterior a la fecha de inicio.');
-      return;
+    if (Number.isNaN(startDate.getTime())) localErrors.startAt = 'Ingresa una fecha de inicio válida.';
+    if (Number.isNaN(endDate.getTime())) {
+      localErrors.endAt = 'Ingresa una fecha de fin válida.';
+    } else if (!Number.isNaN(startDate.getTime()) && endDate <= startDate) {
+      localErrors.endAt = 'La fecha de fin debe ser posterior a la fecha de inicio.';
     }
 
     const parsedCapacity = Number(capacity);
-    if (!Number.isInteger(parsedCapacity) || parsedCapacity < 1) {
-      setError('La capacidad debe ser un entero mayor o igual a 1.');
+    if (!Number.isInteger(parsedCapacity) || parsedCapacity < 1 || parsedCapacity > 1000) {
+      localErrors.capacity = 'La capacidad debe ser un número entero entre 1 y 1000.';
+    }
+
+    if (Object.keys(localErrors).length > 0) {
+      setFieldErrors(localErrors);
+      setError('Revisa los campos marcados en rojo.');
       return;
     }
+
+    setFieldErrors({});
 
     const payload: WorkshopInput = {
       name: name.trim(),
@@ -93,7 +112,7 @@ export function AdminWorkshopForm({ initial, token, onClose, onSaved }: AdminWor
         });
         if (!uploadRes.ok) {
           onSaved();
-          throw new Error('El taller se guardo, pero fallo la subida del brochure a S3.');
+          throw new Error('El taller se guardó, pero falló la subida del brochure a S3.');
         }
       }
 
@@ -101,7 +120,9 @@ export function AdminWorkshopForm({ initial, token, onClose, onSaved }: AdminWor
       onClose();
     } catch (err) {
       if (err instanceof ApiError) {
-        setError(err.message);
+        const mapped = translateFieldErrors(err.errors);
+        if (Object.keys(mapped).length > 0) setFieldErrors(mapped);
+        setError(friendlyApiError(err, 'No se pudo guardar el taller.'));
       } else if (err instanceof Error) {
         setError(err.message);
       } else {
@@ -113,53 +134,67 @@ export function AdminWorkshopForm({ initial, token, onClose, onSaved }: AdminWor
   }
 
   return (
-    <div className="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="admin-form-title">
+    <div
+      className="modal-backdrop"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="admin-form-title"
+      onClick={(e) => {
+        if (e.target === e.currentTarget && !submitting) onClose();
+      }}
+    >
       <div className="modal-panel">
         <div className="modal-header">
           <h2 id="admin-form-title">{initial ? 'EDITAR TALLER' : 'NUEVO TALLER'}</h2>
-          <button type="button" className="btn btn-sm" onClick={onClose} aria-label="Cerrar">
+          <button type="button" className="btn btn-sm" onClick={onClose} disabled={submitting} aria-label="Cerrar">
             X
           </button>
         </div>
 
         {error && (
-          <div className="alert alert-error">
+          <div className="alert alert-error" role="alert">
             <span>{error}</span>
           </div>
         )}
 
-        <form className="form-grid" onSubmit={handleSubmit}>
+        <form className="form-grid" onSubmit={handleSubmit} noValidate>
           <div className="field">
             <label htmlFor="ws-name">Nombre del taller</label>
             <input
               id="ws-name"
               type="text"
-              required
-              minLength={3}
               maxLength={120}
+              className={fieldErrors.name ? 'is-invalid' : undefined}
               value={name}
-              onChange={(e) => setName(e.target.value)}
+              onChange={(e) => {
+                setName(e.target.value);
+                clearField('name');
+              }}
               placeholder="Ej. Arquitectura Serverless con AWS CDK"
             />
+            {fieldErrors.name && <span className="field-error">{fieldErrors.name}</span>}
           </div>
 
           <div className="field">
-            <label htmlFor="ws-desc">Descripcion</label>
+            <label htmlFor="ws-desc">Descripción</label>
             <textarea
               id="ws-desc"
               rows={3}
-              required
-              minLength={10}
               maxLength={2000}
+              className={fieldErrors.description ? 'is-invalid' : undefined}
               value={description}
-              onChange={(e) => setDescription(e.target.value)}
+              onChange={(e) => {
+                setDescription(e.target.value);
+                clearField('description');
+              }}
               placeholder="Objetivos, temario y nivel del taller..."
             />
+            {fieldErrors.description && <span className="field-error">{fieldErrors.description}</span>}
           </div>
 
           <div className="form-row-2">
             <div className="field">
-              <label htmlFor="ws-category">Categoria</label>
+              <label htmlFor="ws-category">Categoría</label>
               <select id="ws-category" value={category} onChange={(e) => setCategory(e.target.value)}>
                 {CATEGORIES.map((cat) => (
                   <option key={cat} value={cat}>
@@ -176,23 +211,31 @@ export function AdminWorkshopForm({ initial, token, onClose, onSaved }: AdminWor
                 type="number"
                 min={1}
                 max={1000}
-                required
+                className={fieldErrors.capacity ? 'is-invalid' : undefined}
                 value={capacity}
-                onChange={(e) => setCapacity(e.target.value)}
+                onChange={(e) => {
+                  setCapacity(e.target.value);
+                  clearField('capacity');
+                }}
               />
+              {fieldErrors.capacity && <span className="field-error">{fieldErrors.capacity}</span>}
             </div>
           </div>
 
           <div className="form-row-2">
             <div className="field">
-              <label htmlFor="ws-location">Ubicacion</label>
+              <label htmlFor="ws-location">Ubicación</label>
               <input
                 id="ws-location"
                 type="text"
-                required
+                className={fieldErrors.location ? 'is-invalid' : undefined}
                 value={location}
-                onChange={(e) => setLocation(e.target.value)}
+                onChange={(e) => {
+                  setLocation(e.target.value);
+                  clearField('location');
+                }}
               />
+              {fieldErrors.location && <span className="field-error">{fieldErrors.location}</span>}
             </div>
 
             <div className="field">
@@ -210,10 +253,14 @@ export function AdminWorkshopForm({ initial, token, onClose, onSaved }: AdminWor
               <input
                 id="ws-start"
                 type="datetime-local"
-                required
+                className={fieldErrors.startAt ? 'is-invalid' : undefined}
                 value={startLocal}
-                onChange={(e) => setStartLocal(e.target.value)}
+                onChange={(e) => {
+                  setStartLocal(e.target.value);
+                  clearField('startAt');
+                }}
               />
+              {fieldErrors.startAt && <span className="field-error">{fieldErrors.startAt}</span>}
             </div>
 
             <div className="field">
@@ -221,10 +268,14 @@ export function AdminWorkshopForm({ initial, token, onClose, onSaved }: AdminWor
               <input
                 id="ws-end"
                 type="datetime-local"
-                required
+                className={fieldErrors.endAt ? 'is-invalid' : undefined}
                 value={endLocal}
-                onChange={(e) => setEndLocal(e.target.value)}
+                onChange={(e) => {
+                  setEndLocal(e.target.value);
+                  clearField('endAt');
+                }}
               />
+              {fieldErrors.endAt && <span className="field-error">{fieldErrors.endAt}</span>}
             </div>
           </div>
 
@@ -240,7 +291,7 @@ export function AdminWorkshopForm({ initial, token, onClose, onSaved }: AdminWor
           </div>
 
           <div className="modal-footer">
-            <button type="button" className="btn" onClick={onClose}>
+            <button type="button" className="btn" onClick={onClose} disabled={submitting}>
               Cancelar
             </button>
             <button type="submit" className="btn btn-primary btn-pixel" disabled={submitting}>

@@ -1,11 +1,15 @@
 import type { AuthSessionUser } from '../lib/auth';
-import { PixelBrandIcon, PixelLockIcon, PixelMoonIcon, PixelSunIcon, PixelUsersIcon } from './PixelIcons';
+import { PixelLockIcon, PixelUsersIcon } from './PixelIcons';
+import { PixelSprite } from './PixelSprite';
 
 export type ActiveView = 'catalog' | 'registrations' | 'admin';
 
 interface NavbarProps {
   theme: 'light' | 'dark';
   onToggleTheme: () => void;
+  fxEnabled: boolean;
+  showFxToggle: boolean;
+  onToggleFx: () => void;
   activeView: ActiveView;
   onSelectView: (view: ActiveView) => void;
   user: AuthSessionUser | null;
@@ -16,6 +20,9 @@ interface NavbarProps {
 export function Navbar({
   theme,
   onToggleTheme,
+  fxEnabled,
+  showFxToggle,
+  onToggleFx,
   activeView,
   onSelectView,
   user,
@@ -27,15 +34,15 @@ export function Navbar({
       <div className="container navbar-inner">
         <button type="button" className="brand" onClick={() => onSelectView('catalog')}>
           <span className="brand-mark">
-            <PixelBrandIcon size={20} />
+            <PixelSprite name="pc" size={24} />
           </span>
           <span>
-            <span className="pixel-font brand-title">FORMACIONPRO</span>
-            <span className="brand-sub">8-BIT CLOUD WORKSHOPS</span>
+            <span className="pixel-font brand-title">FORMACIÓNPRO</span>
+            <span className="brand-sub">UIP · 8-BIT WORKSHOPS</span>
           </span>
         </button>
 
-        <nav className="nav-links" aria-label="Navegacion principal">
+        <nav className="nav-links" aria-label="Navegación principal">
           <button
             type="button"
             className={`btn btn-sm ${activeView === 'catalog' ? 'btn-active' : ''}`}
@@ -66,14 +73,27 @@ export function Navbar({
         </nav>
 
         <div className="nav-actions">
+          {showFxToggle && (
+            <button
+              type="button"
+              className={`btn btn-sm btn-ghost fx-toggle-btn ${fxEnabled ? 'fx-on' : ''}`}
+              onClick={onToggleFx}
+              aria-pressed={fxEnabled}
+              title={fxEnabled ? 'Desactivar efectos 8-bit del cursor' : 'Activar efectos 8-bit del cursor'}
+            >
+              <PixelSprite name="star" size={14} />
+              <span>FX: {fxEnabled ? 'ON' : 'OFF'}</span>
+            </button>
+          )}
+
           <button
             type="button"
             className="btn btn-sm btn-ghost"
             onClick={onToggleTheme}
             aria-label={theme === 'dark' ? 'Cambiar a modo claro' : 'Cambiar a modo oscuro'}
-            title={theme === 'dark' ? 'Modo claro' : 'Modo oscuro'}
+            title={theme === 'dark' ? 'Cambiar a modo claro' : 'Cambiar a modo oscuro'}
           >
-            {theme === 'dark' ? <PixelSunIcon /> : <PixelMoonIcon />}
+            <PixelSprite name={theme === 'dark' ? 'sun' : 'moon'} size={16} />
             <span>{theme === 'dark' ? 'CLARO' : 'OSCURO'}</span>
           </button>
 

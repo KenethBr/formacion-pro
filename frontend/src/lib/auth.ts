@@ -6,6 +6,7 @@ import {
   type CognitoUserSession,
   type ICognitoStorage,
 } from 'amazon-cognito-identity-js';
+import { createAuthError } from './authErrors';
 import { appConfig, isCognitoConfigured } from './config';
 
 export interface AuthSessionUser {
@@ -17,7 +18,7 @@ export interface AuthSessionUser {
   idToken: string;
 }
 
-// Use sessionStorage rather than localStorage to reduce persistent token exposure
+// Se usa sessionStorage en lugar de localStorage para reducir la exposicion persistente de tokens
 const sessionStorageAdapter: ICognitoStorage = {
   setItem(key: string, value: string): string {
     window.sessionStorage.setItem(key, value);
@@ -36,11 +37,19 @@ const sessionStorageAdapter: ICognitoStorage = {
 
 function getPool(): CognitoUserPool {
   if (!isCognitoConfigured()) {
-    throw new Error('Cognito no esta configurado en las variables de entorno.');
+    throw createAuthError('AuthNotConfigured', 'Cognito no está configurado en las variables de entorno.');
   }
   return new CognitoUserPool({
     UserPoolId: appConfig.userPoolId,
     ClientId: appConfig.clientId,
+    Storage: sessionStorageAdapter,
+  });
+}
+
+function getCognitoUser(email: string): CognitoUser {
+  return new CognitoUser({
+    Username: email.trim().toLowerCase(),
+    Pool: getPool(),
     Storage: sessionStorageAdapter,
   });
 }
@@ -83,12 +92,7 @@ export async function getCurrentUserSession(): Promise<AuthSessionUser | null> {
 }
 
 export async function signInUser(email: string, password: string): Promise<AuthSessionUser> {
-  const pool = getPool();
-  const user = new CognitoUser({
-    Username: email.trim().toLowerCase(),
-    Pool: pool,
-    Storage: sessionStorageAdapter,
-  });
+  const user = getCognitoUser(email);
   const authDetails = new AuthenticationDetails({
     Username: email.trim().toLowerCase(),
     Password: password,
@@ -99,7 +103,7 @@ export async function signInUser(email: string, password: string): Promise<AuthS
       onSuccess: (session) => resolve(sessionToUser(session)),
       onFailure: (err) => reject(err),
       newPasswordRequired: () =>
-        reject(new Error('Tu cuenta requiere cambiar la contrasena temporal desde Cognito.')),
+        reject(createAuthError('NewPasswordRequired', 'La cuenta requiere cambiar la contraseña temporal.')),
     });
   });
 }
@@ -124,15 +128,24 @@ export async function signUpUser(email: string, password: string, fullName: stri
 }
 
 export async function confirmSignUpUser(email: string, code: string): Promise<void> {
-  const pool = getPool();
-  const user = new CognitoUser({
-    Username: email.trim().toLowerCase(),
-    Pool: pool,
-    Storage: sessionStorageAdapter,
-  });
+  const user = getCognitoUser(email);
 
   return new Promise((resolve, reject) => {
     user.confirmRegistration(code.trim(), true, (err) => {
+      if (err) {
+        reject(err);
+        return;
+      }
+      resolve();
+    });
+  });
+}
+
+export async function resendConfirmationCode(email: string): Promise<void> {
+  const user = getCognitoUser(email);
+
+  return new Promise((resolve, reject) => {
+    user.resendConfirmationCode((err) => {
       if (err) {
         reject(err);
         return;

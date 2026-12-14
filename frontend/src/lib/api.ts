@@ -99,12 +99,17 @@ async function request<T>(
     headers.Authorization = `Bearer ${options.token}`;
   }
 
-  const res = await fetch(`${appConfig.apiBaseUrl}${path}`, {
-    method: options.method || 'GET',
-    headers,
-    cache: 'no-store',
-    body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
-  });
+  let res: Response;
+  try {
+    res = await fetch(`${appConfig.apiBaseUrl}${path}`, {
+      method: options.method || 'GET',
+      headers,
+      cache: 'no-store',
+      body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
+    });
+  } catch {
+    throw new ApiError(0, 'Network Error', 'No se pudo conectar con el servidor');
+  }
 
   if (res.status === 204) {
     return undefined as T;
