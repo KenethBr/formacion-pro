@@ -1,9 +1,12 @@
+/** Tarjeta de taller del catálogo con indicador de cupos en bloques 8-bit e inclinación 3D opcional. */
+
 import type { Workshop } from '../lib/api';
 import { useTilt } from '../lib/hooks';
 import { categorySprite } from '../lib/sprites';
 import { PixelCalendarIcon, PixelCheckIcon, PixelPinIcon } from './PixelIcons';
 import { PixelSprite } from './PixelSprite';
 
+/** Propiedades de la tarjeta `WorkshopCard`. */
 interface WorkshopCardProps {
   workshop: Workshop;
   index: number;
@@ -12,6 +15,7 @@ interface WorkshopCardProps {
   onSelect: (workshop: Workshop) => void;
 }
 
+/** Formatea un rango de fechas ISO a texto legible en español (`DD mes AAAA | HH:mm - HH:mm`). */
 export function formatDateRange(startIso: string, endIso: string): string {
   try {
     const start = new Date(startIso);
@@ -29,9 +33,11 @@ export function formatDateRange(startIso: string, endIso: string): string {
   }
 }
 
+/** Tarjeta interactiva que resume categoría, estado, fechas, ocupación y acceso al detalle del taller. */
 export function WorkshopCard({ workshop, index, isRegistered, tiltEnabled, onSelect }: WorkshopCardProps) {
   const tilt = useTilt(tiltEnabled);
 
+  // Calcula la ocupación en porcentaje y la mapea a 10 bloques discretos para la barra retro
   const ratio =
     workshop.capacity > 0 ? Math.min(100, Math.round((workshop.registeredCount / workshop.capacity) * 100)) : 100;
   const filledBlocks = Math.round((ratio / 100) * 10);

@@ -1,3 +1,9 @@
+/**
+ * @file Servicio de autenticación sobre AWS Cognito SRP (`amazon-cognito-identity-js`).
+ * Gestiona inicio de sesión, registro, confirmación por código, refresco de ID token JWT
+ * y almacenamiento acotado a `sessionStorage`.
+ */
+
 import {
   AuthenticationDetails,
   CognitoUser,
@@ -9,6 +15,7 @@ import {
 import { createAuthError } from './authErrors';
 import { appConfig, isCognitoConfigured } from './config';
 
+/** Datos de identidad y autorización extraídos del ID token JWT de Cognito. */
 export interface AuthSessionUser {
   userId: string;
   email: string;
@@ -18,7 +25,7 @@ export interface AuthSessionUser {
   idToken: string;
 }
 
-// Se usa sessionStorage en lugar de localStorage para reducir la exposicion persistente de tokens
+// Se usa sessionStorage en lugar de localStorage para reducir la exposición persistente de tokens
 const sessionStorageAdapter: ICognitoStorage = {
   setItem(key: string, value: string): string {
     window.sessionStorage.setItem(key, value);
@@ -57,6 +64,7 @@ function getCognitoUser(email: string): CognitoUser {
 function sessionToUser(session: CognitoUserSession): AuthSessionUser {
   const idToken = session.getIdToken();
   const payload = idToken.decodePayload() as Record<string, unknown>;
+  // El claim `cognito:groups` puede llegar como arreglo o cadena separada por comas
   const rawGroups = payload['cognito:groups'];
   const groups = Array.isArray(rawGroups)
     ? rawGroups.map((g) => String(g))
@@ -74,6 +82,12 @@ function sessionToUser(session: CognitoUserSession): AuthSessionUser {
   };
 }
 
+/**
+ * Recupera la sesión vigente en `sessionStorage` y refresca automáticamente los tokens
+ * con el refresh token de Cognito si el ID token expiró.
+ *
+ * @returns Usuario autenticado o `null` si no existe una sesión válida.
+ */
 export async function getCurrentUserSession(): Promise<AuthSessionUser | null> {
   if (!isCognitoConfigured()) return null;
   const pool = getPool();
@@ -91,6 +105,13 @@ export async function getCurrentUserSession(): Promise<AuthSessionUser | null> {
   });
 }
 
+/**
+ * Autentica un usuario mediante Cognito SRP con correo y contraseña.
+ *
+ * @param email - Correo electrónico de la cuenta.
+ * @param password - Contraseña del usuario.
+ * @returns Sesión activa con el ID token JWT y los grupos asignados.
+ */
 export async function signInUser(email: string, password: string): Promise<AuthSessionUser> {
   const user = getCognitoUser(email);
   const authDetails = new AuthenticationDetails({
@@ -108,6 +129,13 @@ export async function signInUser(email: string, password: string): Promise<AuthS
   });
 }
 
+/**
+ * Registra una nueva cuenta en el User Pool de Cognito y dispara el envío del código de verificación.
+ *
+ * @param email - Correo electrónico usado como nombre de usuario.
+ * @param password - Contraseña que cumple la política del User Pool.
+ * @param fullName - Nombre completo del estudiante (opcional si queda vacío tras limpiar espacios).
+ */
 export async function signUpUser(email: string, password: string, fullName: string): Promise<void> {
   const pool = getPool();
   const normalizedEmail = email.trim().toLowerCase();
@@ -127,6 +155,12 @@ export async function signUpUser(email: string, password: string, fullName: stri
   });
 }
 
+/**
+ * Confirma el registro de una cuenta utilizando el código numérico de 6 dígitos enviado por correo.
+ *
+ * @param email - Correo asociado a la cuenta pendiente de confirmación.
+ * @param code - Código de verificación ingresado por el usuario.
+ */
 export async function confirmSignUpUser(email: string, code: string): Promise<void> {
   const user = getCognitoUser(email);
 
@@ -141,6 +175,11 @@ export async function confirmSignUpUser(email: string, code: string): Promise<vo
   });
 }
 
+/**
+ * Solicita a Cognito reenviar el código de confirmación al correo registrado.
+ *
+ * @param email - Correo de la cuenta sin confirmar.
+ */
 export async function resendConfirmationCode(email: string): Promise<void> {
   const user = getCognitoUser(email);
 
@@ -155,11 +194,20 @@ export async function resendConfirmationCode(email: string): Promise<void> {
   });
 }
 
+/**
+ * Obtiene un ID token JWT vigente para autenticar llamadas protegidas a la API.
+ * Delega en `getCurrentUserSession` para renovar el token si está próximo a vencer o expirado.
+ *
+ * @returns Token JWT fresco o `null` si no hay sesión activa.
+ */
 export async function getFreshIdToken(): Promise<string | null> {
   const session = await getCurrentUserSession();
   return session?.idToken ?? null;
 }
 
+/**
+ * Cierra la sesión actual en Cognito y limpia completamente `sessionStorage`.
+ */
 export function signOutUser(): void {
   if (!isCognitoConfigured()) return;
   const pool = getPool();

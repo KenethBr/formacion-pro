@@ -6,6 +6,7 @@ La especificacion formal esta en [openapi.yaml](./openapi.yaml). Tambien puedes 
 
 | Metodo | Ruta | Acceso | Descripcion |
 |---|---|---|---|
+| `GET` | `/api` | Publico | Indice JSON de la API con estado y lista de endpoints |
 | `GET` | `/api/healthz` | Publico | Health check para smoke tests post-deploy |
 | `GET` | `/api/workshops` | Publico | Lista paginada (`limit`, `cursor`, `category`, `status`) |
 | `GET` | `/api/workshops/{id}` | Publico | Detalle del taller + URL firmada del brochure si existe |

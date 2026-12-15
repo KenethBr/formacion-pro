@@ -1,3 +1,19 @@
+<#
+.SYNOPSIS
+  Crea un usuario administrador confirmado en Amazon Cognito y lo asigna al grupo "admin".
+.DESCRIPTION
+  Lee el UserPoolId desde `infra/cdk-outputs-<Stage>.json`, registra el usuario sin
+  enviar correo de invitacion temporal, establece su contrasena permanente y lo agrega
+  al grupo `admin` para habilitar las rutas protegidas de gestion de talleres.
+.PARAMETER Email
+  Correo electronico del administrador (usado tambien como username en Cognito).
+.PARAMETER Password
+  Contrasena permanente que cumple la politica de seguridad del User Pool.
+.PARAMETER FullName
+  Nombre visible almacenado en el atributo estandar `name`.
+.PARAMETER Stage
+  Entorno de despliegue (`dev` o `prod`). Por defecto `dev`.
+#>
 param(
   [Parameter(Mandatory = $true)]
   [string]$Email,

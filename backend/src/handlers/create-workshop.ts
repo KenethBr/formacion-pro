@@ -1,3 +1,12 @@
+/**
+ * Handler Lambda para crear nuevos talleres en el catálogo.
+ *
+ * Responsabilidad arquitectónica:
+ * - Ruta HTTP: `POST /api/workshops`
+ * - Permisos / rol: Requiere JWT válido de Amazon Cognito y pertenencia al grupo `admin`.
+ * - Servicios AWS: Amazon DynamoDB (escritura condicional en tabla única con proyección GSI1/GSI2)
+ *   y Amazon EventBridge (publicación del evento de dominio `WORKSHOP_CREATED`).
+ */
 import { randomUUID } from 'crypto';
 import { PutEventsCommand } from '@aws-sdk/client-eventbridge';
 import { PutCommand } from '@aws-sdk/lib-dynamodb';
@@ -8,6 +17,13 @@ import { getRequestOrigin, jsonResponse, problemResponse } from '../lib/response
 import { Keys, toPublicWorkshop, type WorkshopDynamoItem } from '../lib/types';
 import { createWorkshopSchema, formatZodErrors, parseJsonBody } from '../lib/validation';
 
+/**
+ * Valida el payload con Zod, persiste el taller en DynamoDB evitando colisiones de clave
+ * y publica el evento `WORKSHOP_CREATED` en el bus de EventBridge si está configurado.
+ *
+ * @param event Evento HTTP de API Gateway con el cuerpo JSON del taller a crear.
+ * @returns Respuesta `201` con el taller público creado o error RFC 7807 (`400`/`401`/`403`/`422`/`500`).
+ */
 export async function handler(event: APIGatewayProxyEvent): Promise<APIGatewayProxyResult> {
   const origin = getRequestOrigin(event.headers);
   const tableName = process.env.WORKSHOPS_TABLE_NAME;
@@ -55,6 +71,7 @@ export async function handler(event: APIGatewayProxyEvent): Promise<APIGatewayPr
   const id = randomUUID().slice(0, 8);
   const data = validated.data;
 
+  // Construye el ítem single-table con claves de índice GSI1 (global por fecha) y GSI2 (categoría por fecha)
   const item: WorkshopDynamoItem = {
     PK: Keys.workshopPk(id),
     SK: Keys.workshopMetaSk(),
@@ -81,6 +98,7 @@ export async function handler(event: APIGatewayProxyEvent): Promise<APIGatewayPr
   const { ddb, eventBridge } = getClients();
 
   try {
+    // Escritura condicional para impedir sobrescribir un taller si coincidiera el ID corto generado
     await ddb.send(
       new PutCommand({
         TableName: tableName,
@@ -89,6 +107,7 @@ export async function handler(event: APIGatewayProxyEvent): Promise<APIGatewayPr
       })
     );
 
+    // Emite el evento de dominio al bus personalizado para disparar notificaciones desacopladas
     if (eventBusName) {
       await eventBridge.send(
         new PutEventsCommand({

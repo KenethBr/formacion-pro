@@ -1,6 +1,13 @@
+/**
+ * @file Pie de página global de FormaciónPro.
+ * Agrupa accesos rápidos por categoría, enlaces de documentación del proyecto,
+ * cambio de tema claro/oscuro, datos de contacto y pista del código Konami.
+ */
+
 import type { ActiveView } from './Navbar';
 import { PixelSprite } from './PixelSprite';
 
+/** Propiedades del componente `Footer`. */
 interface FooterProps {
   theme: 'light' | 'dark';
   onToggleTheme: () => void;
@@ -13,6 +20,9 @@ interface FooterProps {
 const GITHUB_URL = 'https://github.com/KenethBr/formacion-pro';
 const CONTACT_EMAIL = 'kenethstyles528@gmail.com';
 
+/**
+ * Pie de página informativo y de navegación rápida de la plataforma.
+ */
 export function Footer({
   theme,
   onToggleTheme,

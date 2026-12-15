@@ -1,3 +1,8 @@
+/**
+ * Stack de observabilidad (`ObservabilityStack`): 4 alarmas CloudWatch conectadas a SNS,
+ * 1 dashboard operativo y presupuesto mensual en AWS Budgets (todo dentro de Always Free).
+ * Depende de `ApiStack`, `DataStack` y `EventsStack`; exporta `DashboardName`.
+ */
 import { CfnOutput, Duration, Stack, type StackProps } from 'aws-cdk-lib';
 import type * as apigateway from 'aws-cdk-lib/aws-apigateway';
 import * as budgets from 'aws-cdk-lib/aws-budgets';
@@ -10,6 +15,7 @@ import type * as sqs from 'aws-cdk-lib/aws-sqs';
 import type { Construct } from 'constructs';
 import type { StageConfig } from './config';
 
+/** Propiedades de entrada para `ObservabilityStack`. */
 export interface ObservabilityStackProps extends StackProps {
   config: StageConfig;
   restApi: apigateway.RestApi;
@@ -19,14 +25,16 @@ export interface ObservabilityStackProps extends StackProps {
   notificationsTopic: sns.ITopic;
 }
 
+/** Centraliza alarmas operativas, dashboard de CloudWatch y control de costos con AWS Budgets. */
 export class ObservabilityStack extends Stack {
   constructor(scope: Construct, id: string, props: ObservabilityStackProps) {
     super(scope, id, props);
     const { config, restApi, workshopsTable, lambdaFunctions, deadLetterQueue, notificationsTopic } = props;
 
+    // Acción compartida que envía las alarmas disparadas al tópico SNS
     const snsAction = new cwActions.SnsAction(notificationsTopic);
 
-    // Alarm 1: API Gateway 5XX errors
+    // Alarma 1: errores 5XX en API Gateway
     const api5xxAlarm = new cloudwatch.Alarm(this, 'Api5xxAlarm', {
       alarmName: `${config.projectName}-api-5xx-${config.stage}`,
       alarmDescription: 'Triggers when API Gateway returns 5XX server errors',
@@ -38,7 +46,7 @@ export class ObservabilityStack extends Stack {
     });
     api5xxAlarm.addAlarmAction(snsAction);
 
-    // Alarm 2: API Gateway P95 Latency > 3000ms
+    // Alarma 2: latencia P95 de API Gateway > 3000 ms durante 2 períodos consecutivos
     const apiLatencyAlarm = new cloudwatch.Alarm(this, 'ApiLatencyP95Alarm', {
       alarmName: `${config.projectName}-api-latency-p95-${config.stage}`,
       alarmDescription: 'Triggers when API Gateway P95 latency exceeds 3000 ms',
@@ -50,7 +58,7 @@ export class ObservabilityStack extends Stack {
     });
     apiLatencyAlarm.addAlarmAction(snsAction);
 
-    // Alarm 3: Lambda Throttles (single metric to stay strictly within 10 Always Free CloudWatch alarms)
+    // Alarma 3: throttles de Lambda (1 métrica para mantenerse dentro de 10 alarmas Always Free)
     const primaryLambda = lambdaFunctions[0];
     if (primaryLambda) {
       const lambdaThrottleAlarm = new cloudwatch.Alarm(this, 'LambdaThrottleAlarm', {
@@ -65,7 +73,7 @@ export class ObservabilityStack extends Stack {
       lambdaThrottleAlarm.addAlarmAction(snsAction);
     }
 
-    // Alarm 4: SQS Dead-Letter Queue visible messages
+    // Alarma 4: mensajes visibles en la SQS Dead-Letter Queue
     const dlqAlarm = new cloudwatch.Alarm(this, 'EventsDlqAlarm', {
       alarmName: `${config.projectName}-dlq-messages-${config.stage}`,
       alarmDescription: 'Triggers when failed events land in the SQS Dead-Letter Queue',
@@ -80,7 +88,7 @@ export class ObservabilityStack extends Stack {
     });
     dlqAlarm.addAlarmAction(snsAction);
 
-    // CloudWatch Dashboard (1 dashboard = within Always Free limit of 3 dashboards)
+    // Dashboard de CloudWatch (1 dashboard dentro del límite Always Free de 3 dashboards)
     const dashboard = new cloudwatch.Dashboard(this, 'OperationsDashboard', {
       dashboardName: `${config.projectName}-dashboard-${config.stage}`,
     });
@@ -133,7 +141,7 @@ export class ObservabilityStack extends Stack {
       })
     );
 
-    // AWS Budgets monthly cost guardrail (Free for up to 2 budgets per account)
+    // Presupuesto mensual en AWS Budgets (gratis hasta 2 por cuenta): alerta al 80% real y 100% proyectado
     if (config.alertEmail) {
       new budgets.CfnBudget(this, 'MonthlyCostBudget', {
         budget: {

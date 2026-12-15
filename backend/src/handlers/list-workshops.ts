@@ -1,3 +1,11 @@
+/**
+ * Handler Lambda para listar talleres paginados con filtrado opcional por categoría y estado.
+ *
+ * Responsabilidad arquitectónica:
+ * - Ruta HTTP: `GET /api/workshops` (desplegado con alias `live` y CodeDeploy Blue/Green).
+ * - Permisos / rol: Ruta pública (solo lectura sobre DynamoDB).
+ * - Servicios AWS: Amazon DynamoDB (consultas ordenadas sobre `GSI1` global o `GSI2` por categoría).
+ */
 import { QueryCommand } from '@aws-sdk/lib-dynamodb';
 import type { APIGatewayProxyEvent, APIGatewayProxyResult } from 'aws-lambda';
 import { getClients } from '../lib/aws-clients';
@@ -5,6 +13,13 @@ import { getRequestOrigin, jsonResponse, problemResponse } from '../lib/response
 import { Keys, toPublicWorkshop, type WorkshopDynamoItem } from '../lib/types';
 import { decodeCursor, encodeCursor } from '../lib/validation';
 
+/**
+ * Lista talleres ordenados cronológicamente por `startAt` usando paginación con cursor `base64url`.
+ * Selecciona `GSI2` cuando se proporciona `category` o `GSI1` para el catálogo completo.
+ *
+ * @param event Evento HTTP de API Gateway con parámetros opcionales `limit` (1-50), `cursor`, `category` y `status`.
+ * @returns Respuesta `200` con `{ items, count, nextCursor }` (`Cache-Control: public, max-age=30`) o error RFC 7807 (`400`/`500`).
+ */
 export async function handler(event: APIGatewayProxyEvent): Promise<APIGatewayProxyResult> {
   const origin = getRequestOrigin(event.headers);
   const tableName = process.env.WORKSHOPS_TABLE_NAME;
@@ -25,6 +40,7 @@ export async function handler(event: APIGatewayProxyEvent): Promise<APIGatewayPr
     });
   }
 
+  // Decodifica el cursor base64url opaco en `ExclusiveStartKey` para reanudar la paginación en DynamoDB
   const decoded = decodeCursor(query.cursor);
   if (!decoded.ok) {
     return problemResponse(400, 'Invalid Cursor', 'The pagination cursor is malformed', {
@@ -47,6 +63,7 @@ export async function handler(event: APIGatewayProxyEvent): Promise<APIGatewayPr
   const { ddb } = getClients();
 
   try {
+    // Selecciona el índice secundario óptimo: GSI2 (`CATEGORY#<CAT>`) si hay categoría, o GSI1 (`WORKSHOP#ALL`) en caso contrario
     const commandInput = category
       ? {
           TableName: tableName,
@@ -87,6 +104,7 @@ export async function handler(event: APIGatewayProxyEvent): Promise<APIGatewayPr
 
     const result = await ddb.send(new QueryCommand(commandInput));
     const items = ((result.Items || []) as WorkshopDynamoItem[]).map((item) => toPublicWorkshop(item));
+    // Serializa `LastEvaluatedKey` a cursor base64url (o `null` si no quedan más páginas)
     const nextCursor = encodeCursor(result.LastEvaluatedKey as Record<string, unknown> | undefined);
 
     return jsonResponse(

@@ -1,3 +1,8 @@
+/**
+ * Stack de frontend (`FrontendStack`): bucket S3 privado con OAC, CloudFront (SPA + proxy
+ * `/api` y `/api/*`), headers de seguridad HTTP y AWS WAFv2 opcional.
+ * Depende de `ApiStack` (`restApi`) y exporta `webBucket`, `distribution` y sus CfnOutputs.
+ */
 import { CfnOutput, Duration, Stack, type StackProps } from 'aws-cdk-lib';
 import type * as apigateway from 'aws-cdk-lib/aws-apigateway';
 import * as acm from 'aws-cdk-lib/aws-certificatemanager';
@@ -8,11 +13,13 @@ import * as wafv2 from 'aws-cdk-lib/aws-wafv2';
 import type { Construct } from 'constructs';
 import type { StageConfig } from './config';
 
+/** Propiedades de entrada para `FrontendStack`. */
 export interface FrontendStackProps extends StackProps {
   config: StageConfig;
   restApi: apigateway.RestApi;
 }
 
+/** Provisiona el hosting privado en S3, distribución CloudFront con OAC y protección WAFv2 opcional. */
 export class FrontendStack extends Stack {
   public readonly webBucket: s3.Bucket;
   public readonly distribution: cloudfront.Distribution;
@@ -21,7 +28,7 @@ export class FrontendStack extends Stack {
     super(scope, id, props);
     const { config, restApi } = props;
 
-    // Private S3 bucket: static website hosting disabled; served strictly through CloudFront OAC
+    // Bucket S3 privado (sin website hosting público): servido estrictamente vía CloudFront OAC
     this.webBucket = new s3.Bucket(this, 'FrontendBucket', {
       bucketName: `${config.projectName}-web-${config.stage}-${this.account}`,
       blockPublicAccess: s3.BlockPublicAccess.BLOCK_ALL,
@@ -31,7 +38,7 @@ export class FrontendStack extends Stack {
       autoDeleteObjects: config.stage === 'dev',
     });
 
-    // Optional AWS WAFv2 (CLOUDFRONT scope in us-east-1) controlled by enableWaf flag to protect Free Tier
+    // WAFv2 opcional (alcance CLOUDFRONT en us-east-1) controlado por enableWaf para cuidar la Capa Gratuita
     let webAcl: wafv2.CfnWebACL | undefined;
     if (config.enableWaf) {
       webAcl = new wafv2.CfnWebACL(this, 'CloudFrontWebAcl', {
@@ -96,7 +103,7 @@ export class FrontendStack extends Stack {
       });
     }
 
-    // SPA rewrite function scoped ONLY to S3 default behavior so /api/* 4xx/5xx responses are never overwritten
+    // Reescritura SPA acotada SOLO al origen S3 para no sobreescribir errores 4XX/5XX reales de /api/*
     const spaRewriteFunction = new cloudfront.Function(this, 'SpaRewriteFunction', {
       functionName: `${config.projectName}-spa-rewrite-${config.stage}`,
       runtime: cloudfront.FunctionRuntime.JS_2_0,
@@ -112,6 +119,7 @@ function handler(event) {
       `.trim()),
     });
 
+    // Encabezados de seguridad HTTP en CloudFront (HSTS, X-Frame-Options, Referrer-Policy y CSP)
     const securityHeadersPolicy = new cloudfront.ResponseHeadersPolicy(this, 'SecurityHeadersPolicy', {
       responseHeadersPolicyName: `${config.projectName}-sec-headers-${config.stage}`,
       securityHeadersBehavior: {
@@ -145,8 +153,20 @@ function handler(event) {
       },
     });
 
+    // Origen HTTPS de API Gateway para behaviors /api y /api/* (sin caché y reenviando headers salvo Host)
     const apiOriginDomain = `${restApi.restApiId}.execute-api.${this.region}.amazonaws.com`;
+    const apiOrigin = new origins.HttpOrigin(apiOriginDomain, {
+      protocolPolicy: cloudfront.OriginProtocolPolicy.HTTPS_ONLY,
+    });
+    const apiBehavior: cloudfront.BehaviorOptions = {
+      origin: apiOrigin,
+      allowedMethods: cloudfront.AllowedMethods.ALLOW_ALL,
+      viewerProtocolPolicy: cloudfront.ViewerProtocolPolicy.REDIRECT_TO_HTTPS,
+      cachePolicy: cloudfront.CachePolicy.CACHING_DISABLED,
+      originRequestPolicy: cloudfront.OriginRequestPolicy.ALL_VIEWER_EXCEPT_HOST_HEADER,
+    };
 
+    // Dominio personalizado opcional con certificado ACM (us-east-1) y TLS 1.2+
     const optionalCustomDomainProps =
       config.customDomainName && config.acmCertificateArn
         ? {
@@ -156,6 +176,7 @@ function handler(event) {
           }
         : {};
 
+    // Distribución CloudFront (Price Class 100 por costo) con OAC en S3 y proxy same-origin en /api y /api/*
     this.distribution = new cloudfront.Distribution(this, 'WebDistribution', {
       comment: `FormacionPro CloudFront Distribution (${config.stage})`,
       defaultRootObject: 'index.html',
@@ -175,15 +196,8 @@ function handler(event) {
         ],
       },
       additionalBehaviors: {
-        '/api/*': {
-          origin: new origins.HttpOrigin(apiOriginDomain, {
-            protocolPolicy: cloudfront.OriginProtocolPolicy.HTTPS_ONLY,
-          }),
-          allowedMethods: cloudfront.AllowedMethods.ALLOW_ALL,
-          viewerProtocolPolicy: cloudfront.ViewerProtocolPolicy.REDIRECT_TO_HTTPS,
-          cachePolicy: cloudfront.CachePolicy.CACHING_DISABLED,
-          originRequestPolicy: cloudfront.OriginRequestPolicy.ALL_VIEWER_EXCEPT_HOST_HEADER,
-        },
+        '/api/*': apiBehavior,
+        '/api': apiBehavior,
       },
     });
 

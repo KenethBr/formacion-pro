@@ -1,3 +1,11 @@
+/**
+ * Handler Lambda para consultar el detalle público de un taller por identificador.
+ *
+ * Responsabilidad arquitectónica:
+ * - Ruta HTTP: `GET /api/workshops/{id}`
+ * - Permisos / rol: Ruta pública (sin Cognito Authorizer).
+ * - Servicios AWS: Amazon DynamoDB (lectura puntual por `PK`/`SK`) y Amazon S3 (Presigned URL GET opcional para el folleto).
+ */
 import { GetCommand } from '@aws-sdk/lib-dynamodb';
 import { GetObjectCommand } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
@@ -6,6 +14,12 @@ import { getClients } from '../lib/aws-clients';
 import { getRequestOrigin, jsonResponse, problemResponse } from '../lib/response';
 import { Keys, toPublicWorkshop, type WorkshopDynamoItem } from '../lib/types';
 
+/**
+ * Recupera el ítem `META` de un taller y, si tiene `brochureKey`, genera una Presigned URL temporal de descarga en S3.
+ *
+ * @param event Evento HTTP de API Gateway con `pathParameters.id`.
+ * @returns Respuesta `200` con el taller público (`Cache-Control: public, max-age=15`) o error RFC 7807 (`400`/`404`/`500`).
+ */
 export async function handler(event: APIGatewayProxyEvent): Promise<APIGatewayProxyResult> {
   const origin = getRequestOrigin(event.headers);
   const tableName = process.env.WORKSHOPS_TABLE_NAME;
@@ -49,6 +63,7 @@ export async function handler(event: APIGatewayProxyEvent): Promise<APIGatewayPr
     const item = result.Item as WorkshopDynamoItem;
     let brochureUrl: string | undefined;
 
+    // Genera una Presigned URL de descarga (15 min) de forma degradable: si falla S3, devuelve el taller sin `brochureUrl`
     if (item.brochureKey && assetsBucket) {
       try {
         brochureUrl = await getSignedUrl(

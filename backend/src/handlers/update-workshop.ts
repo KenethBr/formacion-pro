@@ -1,3 +1,12 @@
+/**
+ * Handler Lambda para actualizar los atributos o estado de un taller existente.
+ *
+ * Responsabilidad arquitectónica:
+ * - Ruta HTTP: `PUT /api/workshops/{id}`
+ * - Permisos / rol: Requiere JWT válido de Amazon Cognito y pertenencia al grupo `admin`.
+ * - Servicios AWS: Amazon DynamoDB (lectura y actualización condicional recalculando claves GSI1/GSI2)
+ *   y Amazon EventBridge (publicación de `WORKSHOP_UPDATED` o `WORKSHOP_CANCELLED`).
+ */
 import { PutEventsCommand } from '@aws-sdk/client-eventbridge';
 import { GetCommand, PutCommand } from '@aws-sdk/lib-dynamodb';
 import type { APIGatewayProxyEvent, APIGatewayProxyResult } from 'aws-lambda';
@@ -7,6 +16,13 @@ import { getRequestOrigin, jsonResponse, problemResponse } from '../lib/response
 import { Keys, toPublicWorkshop, type WorkshopDynamoItem } from '../lib/types';
 import { formatZodErrors, parseJsonBody, updateWorkshopSchema } from '../lib/validation';
 
+/**
+ * Valida la actualización parcial, comprueba invariantes de negocio (fechas válidas y capacidad >= inscritos),
+ * recalcula las claves de `GSI1`/`GSI2` y publica `WORKSHOP_CANCELLED` o `WORKSHOP_UPDATED` en EventBridge.
+ *
+ * @param event Evento HTTP de API Gateway con `pathParameters.id` y campos parciales en el cuerpo JSON.
+ * @returns Respuesta `200` con el taller actualizado o error RFC 7807 (`400`/`401`/`403`/`404`/`409`/`422`/`500`).
+ */
 export async function handler(event: APIGatewayProxyEvent): Promise<APIGatewayProxyResult> {
   const origin = getRequestOrigin(event.headers);
   const tableName = process.env.WORKSHOPS_TABLE_NAME;
@@ -81,6 +97,7 @@ export async function handler(event: APIGatewayProxyEvent): Promise<APIGatewayPr
     const existing = existingRes.Item as WorkshopDynamoItem;
     const patch = validated.data;
 
+    // Revalida el rango temporal tras fusionar el parche parcial con las fechas persistidas
     const nextStartAt = patch.startAt ?? existing.startAt;
     const nextEndAt = patch.endAt ?? existing.endAt;
     if (Date.parse(nextEndAt) <= Date.parse(nextStartAt)) {
@@ -91,6 +108,7 @@ export async function handler(event: APIGatewayProxyEvent): Promise<APIGatewayPr
       });
     }
 
+    // Impide reducir el aforo por debajo del número actual de estudiantes ya inscritos
     const nextCapacity = patch.capacity ?? existing.capacity;
     const registeredCount = existing.registeredCount ?? 0;
     if (nextCapacity < registeredCount) {
@@ -108,6 +126,7 @@ export async function handler(event: APIGatewayProxyEvent): Promise<APIGatewayPr
     const nextCategory = patch.category ?? existing.category;
     const now = new Date().toISOString();
 
+    // Recalcula claves de GSI1/GSI2 para mantener sincronizados los índices si cambiaron `startAt` o `category`
     const updated: WorkshopDynamoItem = {
       ...existing,
       ...patch,
@@ -131,6 +150,7 @@ export async function handler(event: APIGatewayProxyEvent): Promise<APIGatewayPr
     );
 
     if (eventBusName) {
+      // Emite `WORKSHOP_CANCELLED` únicamente en la transición hacia estado cancelado; en otro caso `WORKSHOP_UPDATED`
       const detailType =
         existing.status !== 'cancelled' && updated.status === 'cancelled'
           ? 'WORKSHOP_CANCELLED'

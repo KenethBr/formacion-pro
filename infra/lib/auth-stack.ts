@@ -1,12 +1,19 @@
+/**
+ * Stack de autenticación (`AuthStack`): Cognito User Pool, grupos RBAC (`admin`, `student`),
+ * dominio Hosted UI y cliente público SPA.
+ * Depende de `StageConfig` y exporta `userPool`, `userPoolClient`, `userPoolDomain` y sus CfnOutputs.
+ */
 import { CfnOutput, Duration, Stack, type StackProps } from 'aws-cdk-lib';
 import * as cognito from 'aws-cdk-lib/aws-cognito';
 import type { Construct } from 'constructs';
 import type { StageConfig } from './config';
 
+/** Propiedades de entrada para `AuthStack`. */
 export interface AuthStackProps extends StackProps {
   config: StageConfig;
 }
 
+/** Provisiona la identidad y control de acceso basado en roles en Amazon Cognito. */
 export class AuthStack extends Stack {
   public readonly userPool: cognito.UserPool;
   public readonly userPoolClient: cognito.UserPoolClient;
@@ -16,6 +23,7 @@ export class AuthStack extends Stack {
     super(scope, id, props);
     const { config } = props;
 
+    // User Pool con login por email, política de contraseñas fuerte y recuperación solo por correo (sin costos SMS)
     this.userPool = new cognito.UserPool(this, 'UserPool', {
       userPoolName: `${config.projectName}-users-${config.stage}`,
       selfSignUpEnabled: true,
@@ -37,6 +45,7 @@ export class AuthStack extends Stack {
       removalPolicy: config.removalPolicy,
     });
 
+    // Grupos RBAC expuestos en el claim `cognito:groups` del JWT
     new cognito.CfnUserPoolGroup(this, 'AdminGroup', {
       userPoolId: this.userPool.userPoolId,
       groupName: 'admin',
@@ -51,6 +60,7 @@ export class AuthStack extends Stack {
       precedence: 2,
     });
 
+    // Dominio Hosted UI con sufijo de cuenta para asegurar unicidad global
     const accountSuffix = this.account.slice(-6);
     this.userPoolDomain = this.userPool.addDomain('HostedUiDomain', {
       cognitoDomain: {
@@ -58,7 +68,7 @@ export class AuthStack extends Stack {
       },
     });
 
-    // Public SPA client: no client secret, Authorization Code + PKCE, SRP enabled
+    // Cliente público SPA: sin client secret, Authorization Code + PKCE, SRP, revocación y anti-enumeración
     this.userPoolClient = this.userPool.addClient('WebAppClient', {
       userPoolClientName: `${config.projectName}-web-client-${config.stage}`,
       generateSecret: false,

@@ -1,3 +1,12 @@
+/**
+ * Handler Lambda para eliminar un taller y limpiar en cascada sus inscripciones asociadas.
+ *
+ * Responsabilidad arquitectónica:
+ * - Ruta HTTP: `DELETE /api/workshops/{id}`
+ * - Permisos / rol: Requiere JWT válido de Amazon Cognito y pertenencia al grupo `admin`.
+ * - Servicios AWS: Amazon DynamoDB (consulta de inscripciones, borrado por lotes con reintentos y eliminación del taller)
+ *   y Amazon EventBridge (publicación del evento de dominio `WORKSHOP_DELETED`).
+ */
 import { PutEventsCommand } from '@aws-sdk/client-eventbridge';
 import { BatchWriteCommand, DeleteCommand, GetCommand, QueryCommand } from '@aws-sdk/lib-dynamodb';
 import type { APIGatewayProxyEvent, APIGatewayProxyResult } from 'aws-lambda';
@@ -6,6 +15,13 @@ import { getClients } from '../lib/aws-clients';
 import { getRequestOrigin, noContentResponse, problemResponse } from '../lib/response';
 import { Keys, type RegistrationDynamoItem, type WorkshopDynamoItem } from '../lib/types';
 
+/**
+ * Verifica existencia del taller, elimina en lotes sus registros `REGISTRATION` y los espejos
+ * `USER_REGISTRATION`, borra el ítem `META` del taller y emite `WORKSHOP_DELETED` en EventBridge.
+ *
+ * @param event Evento HTTP de API Gateway con `pathParameters.id`.
+ * @returns Respuesta `204 No Content` o error RFC 7807 (`400`/`401`/`403`/`404`/`500`).
+ */
 export async function handler(event: APIGatewayProxyEvent): Promise<APIGatewayProxyResult> {
   const origin = getRequestOrigin(event.headers);
   const tableName = process.env.WORKSHOPS_TABLE_NAME;
@@ -62,7 +78,7 @@ export async function handler(event: APIGatewayProxyEvent): Promise<APIGatewayPr
 
     const workshop = existingRes.Item as WorkshopDynamoItem;
 
-    // Delete associated registrations and user mirror entries
+    // Consulta todas las inscripciones del taller (`PK=WORKSHOP#<id>`, `SK begins_with REG#USER#`) para limpieza en cascada
     const regsRes = await ddb.send(
       new QueryCommand({
         TableName: tableName,
@@ -77,6 +93,7 @@ export async function handler(event: APIGatewayProxyEvent): Promise<APIGatewayPr
     const regs = (regsRes.Items || []) as RegistrationDynamoItem[];
     const deleteRequests: Array<{ DeleteRequest: { Key: { PK: string; SK: string } } }> = [];
 
+    // Por cada inscripción se eliminan ambos registros single-table: el del taller y su espejo en la partición del usuario
     for (const reg of regs) {
       deleteRequests.push({
         DeleteRequest: { Key: { PK: reg.PK, SK: reg.SK } },
@@ -91,6 +108,7 @@ export async function handler(event: APIGatewayProxyEvent): Promise<APIGatewayPr
       });
     }
 
+    // Ejecuta BatchWrite en bloques de 25 ítems (límite de DynamoDB) con backoff lineal ante `UnprocessedItems`
     for (let i = 0; i < deleteRequests.length; i += 25) {
       let pending = deleteRequests.slice(i, i + 25);
       for (let attempt = 0; attempt < 4 && pending.length > 0; attempt += 1) {

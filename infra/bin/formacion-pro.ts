@@ -1,4 +1,9 @@
 #!/usr/bin/env node
+/**
+ * Punto de entrada de la app AWS CDK de FormacionPro.
+ * Instancia en orden los stacks Data, Auth, Events, Api, Frontend y Observability,
+ * y aplica etiquetas globales de gobernanza de costos.
+ */
 import * as cdk from 'aws-cdk-lib';
 import { ApiStack } from '../lib/api-stack';
 import { AuthStack } from '../lib/auth-stack';
@@ -10,12 +15,14 @@ import { ObservabilityStack } from '../lib/observability-stack';
 
 const app = new cdk.App();
 
+// Valida el entorno destino recibido vía `-c stage=dev|prod`
 const rawStage = (app.node.tryGetContext('stage') || 'dev') as string;
 if (rawStage !== 'dev' && rawStage !== 'prod') {
   throw new Error(`Unsupported stage "${rawStage}". Use -c stage=dev or -c stage=prod.`);
 }
 const stage: StageName = rawStage;
 
+// Resuelve configuración del entorno (seguridad, límites y Capa Gratuita)
 const config = buildStageConfig(stage, {
   alertEmail: app.node.tryGetContext('alertEmail'),
   enableWaf: app.node.tryGetContext('enableWaf'),
@@ -25,6 +32,7 @@ const config = buildStageConfig(stage, {
   budgetUsd: app.node.tryGetContext('budgetUsd'),
 });
 
+// Región por defecto us-east-1 (requerida para WAFv2 CLOUDFRONT y certificados ACM)
 const env: cdk.Environment = {
   account: process.env.CDK_DEFAULT_ACCOUNT,
   region: process.env.CDK_DEFAULT_REGION || 'us-east-1',
@@ -32,6 +40,7 @@ const env: cdk.Environment = {
 
 const prefix = `FormacionPro-${stage}`;
 
+// Stacks con estado crítico: protegen datos e identidades con terminationProtection en prod
 const dataStack = new DataStack(app, `${prefix}-Data`, {
   env,
   config,
@@ -44,12 +53,14 @@ const authStack = new AuthStack(app, `${prefix}-Auth`, {
   terminationProtection: config.terminationProtection,
 });
 
+// Bus de eventos, notificaciones SNS, DLQ y recordatorios programados
 const eventsStack = new EventsStack(app, `${prefix}-Events`, {
   env,
   config,
   workshopsTable: dataStack.workshopsTable,
 });
 
+// API Gateway REST, autorizador Cognito, Lambdas CRUD y CodeDeploy
 const apiStack = new ApiStack(app, `${prefix}-Api`, {
   env,
   config,
@@ -59,12 +70,14 @@ const apiStack = new ApiStack(app, `${prefix}-Api`, {
   eventBus: eventsStack.eventBus,
 });
 
+// S3 privado con OAC, CloudFront (SPA + proxy /api y /api/*) y WAFv2 opcional
 const frontendStack = new FrontendStack(app, `${prefix}-Frontend`, {
   env,
   config,
   restApi: apiStack.restApi,
 });
 
+// Alarmas CloudWatch, dashboard operativo y AWS Budgets
 const observabilityStack = new ObservabilityStack(app, `${prefix}-Observability`, {
   env,
   config,
@@ -75,7 +88,7 @@ const observabilityStack = new ObservabilityStack(app, `${prefix}-Observability`
   notificationsTopic: eventsStack.notificationsTopic,
 });
 
-// Cost Governance tags across all stacks and resources
+// Etiquetas globales de gobernanza de costos para todos los recursos
 cdk.Tags.of(app).add('Project', 'Workshops');
 cdk.Tags.of(app).add('Application', 'FormacionPro');
 cdk.Tags.of(app).add('Env', stage === 'prod' ? 'Prod' : 'Dev');

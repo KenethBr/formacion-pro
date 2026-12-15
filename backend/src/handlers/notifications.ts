@@ -1,7 +1,17 @@
+/**
+ * Handler Lambda consumidor de eventos de dominio para despachar notificaciones vía Amazon SNS.
+ *
+ * Responsabilidad arquitectónica:
+ * - Disparador: Regla de Amazon EventBridge (`source: "formacionpro.workshops"`) para eventos
+ *   `WORKSHOP_CREATED`, `WORKSHOP_UPDATED`, `WORKSHOP_CANCELLED`, `WORKSHOP_DELETED` y `STUDENT_REGISTERED`.
+ * - Permisos / rol: Invocación asíncrona desde EventBridge con SQS Dead-Letter Queue; permiso IAM `sns:Publish`.
+ * - Servicios AWS: Amazon EventBridge (entrada), Amazon SNS (publicación de notificaciones) y Amazon SQS (DLQ).
+ */
 import { PublishCommand } from '@aws-sdk/client-sns';
 import type { EventBridgeEvent } from 'aws-lambda';
 import { getClients } from '../lib/aws-clients';
 
+/** Carga útil del campo `detail` en los eventos de dominio emitidos por el servicio de talleres. */
 export interface WorkshopEventDetail {
   workshopId: string;
   name?: string;
@@ -16,6 +26,10 @@ export interface WorkshopEventDetail {
   registeredAt?: string;
 }
 
+/**
+ * Limpia el asunto para cumplir las restricciones de Amazon SNS (solo ASCII imprimible y máximo 100 caracteres),
+ * eliminando diacríticos y caracteres fuera del rango `0x20-0x7E`.
+ */
 function sanitizeSnsSubject(raw: string): string {
   return raw
     .normalize('NFD')
@@ -25,6 +39,9 @@ function sanitizeSnsSubject(raw: string): string {
     .trim();
 }
 
+/**
+ * Formatea el asunto y cuerpo de la notificación según el `detail-type` recibido desde EventBridge.
+ */
 function buildMessage(detailType: string, detail: WorkshopEventDetail): { subject: string; message: string } {
   const title = detail.workshopName || detail.name || detail.workshopId;
 
@@ -69,6 +86,13 @@ function buildMessage(detailType: string, detail: WorkshopEventDetail): { subjec
   }
 }
 
+/**
+ * Procesa un evento de dominio de EventBridge y publica el mensaje formateado en el tópico SNS configurado,
+ * adjuntando `eventType` y `workshopId` como `MessageAttributes` para filtrado de suscriptores.
+ *
+ * @param event Evento de Amazon EventBridge con `detail-type` y detalle del taller/inscripción.
+ * @returns Confirmación `{ delivered: true }` cuando SNS acepta la publicación.
+ */
 export async function handler(event: EventBridgeEvent<string, WorkshopEventDetail>): Promise<{ delivered: boolean }> {
   const topicArn = process.env.NOTIFICATIONS_TOPIC_ARN;
   if (!topicArn) {

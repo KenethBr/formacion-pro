@@ -1,7 +1,14 @@
+/**
+ * @file Escena hero principal con estética 8-bit interactiva.
+ * Muestra el estado en vivo de la API, subtítulo tipo máquina de escribir, métricas animadas
+ * del catálogo y personajes pixel-art clicables con mensajes rotativos.
+ */
+
 import { useState, type MouseEvent } from 'react';
 import { useCountUp, usePrefersReducedMotion, useTypewriter } from '../lib/hooks';
 import { PixelSprite } from './PixelSprite';
 
+/** Propiedades de la sección hero `HeroScene`. */
 interface HeroSceneProps {
   apiHealth: 'checking' | 'online' | 'offline';
   workshopCount: number;
@@ -39,6 +46,10 @@ const MASCOT_TIPS = {
 
 type MascotKey = keyof typeof MASCOT_TIPS;
 
+/**
+ * Cabecera principal del catálogo con estado de salud de la API, estadísticas con `useCountUp`
+ * y escenario arcade interactivo respetuoso de `prefers-reduced-motion`.
+ */
 export function HeroScene({
   apiHealth,
   workshopCount,
@@ -50,6 +61,7 @@ export function HeroScene({
   onBurst,
 }: HeroSceneProps) {
   const reducedMotion = usePrefersReducedMotion();
+  // Desactiva la animación de máquina de escribir cuando el usuario prefiere movimiento reducido
   const typedSubtitle = useTypewriter(PHRASES, !reducedMotion);
 
   const animWorkshops = useCountUp(workshopCount);

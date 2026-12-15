@@ -1,3 +1,13 @@
+<#
+.SYNOPSIS
+  Inserta talleres de demostracion iniciales en la tabla Single-Table de Amazon DynamoDB.
+.DESCRIPTION
+  Genera 6 talleres con fechas relativas al instante actual (UTC) y construye las claves
+  compuestas (`PK`, `SK`, `GSI1PK/SK` para orden por fecha y `GSI2PK/SK` para filtro por
+  categoria) compatibles con los handlers de FormacionPro.
+.PARAMETER TableName
+  Nombre de la tabla DynamoDB destino. Por defecto `formacionpro-workshops-dev`.
+#>
 param(
   [string]$TableName = "formacionpro-workshops-dev"
 )

@@ -1,9 +1,17 @@
+/**
+ * @file Barra de navegación superior fija de FormaciónPro.
+ * Permite cambiar entre vistas (catálogo, mis cupos y panel admin según rol),
+ * alternar el tema claro/oscuro, controlar los efectos FX y gestionar la sesión.
+ */
+
 import type { AuthSessionUser } from '../lib/auth';
 import { PixelLockIcon, PixelUsersIcon } from './PixelIcons';
 import { PixelSprite } from './PixelSprite';
 
+/** Vistas principales navegables desde la barra superior y el pie de página. */
 export type ActiveView = 'catalog' | 'registrations' | 'admin';
 
+/** Propiedades de la barra de navegación `Navbar`. */
 interface NavbarProps {
   theme: 'light' | 'dark';
   onToggleTheme: () => void;
@@ -17,6 +25,9 @@ interface NavbarProps {
   onSignOut: () => void;
 }
 
+/**
+ * Barra de navegación superior con marca, pestañas condicionales por rol y controles de accesibilidad/tema.
+ */
 export function Navbar({
   theme,
   onToggleTheme,

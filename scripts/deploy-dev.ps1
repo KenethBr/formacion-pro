@@ -1,3 +1,17 @@
+<#
+.SYNOPSIS
+  Ejecuta pruebas del backend, despliega todos los stacks CDK en `dev` y publica el frontend.
+.DESCRIPTION
+  Flujo completo de despliegue local para el entorno `dev`:
+  1) Ejecuta pruebas unitarias y de contrato del backend (`npm test`).
+  2) Despliega todos los stacks AWS CDK exportando outputs a `infra/cdk-outputs-dev.json`.
+  3) Compila el frontend React/Vite inyectando IDs de Cognito y sincroniza `dist/` con S3.
+  4) Invalida la cache de CloudFront (`/*`) para servir los nuevos activos de inmediato.
+.PARAMETER AlertEmail
+  Correo opcional para suscribir a alertas de CloudWatch/SNS y presupuestos AWS Budgets.
+.PARAMETER EnableWaf
+  Activa o desactiva AWS WAFv2 en CloudFront (`"true"` o `"false"`). Por defecto `"false"` para Capa Gratuita.
+#>
 param(
   [string]$AlertEmail = "",
   [string]$EnableWaf = "false"

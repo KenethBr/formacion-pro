@@ -1,3 +1,11 @@
+/**
+ * Handler Lambda para generar Presigned URLs de carga y descarga de folletos en Amazon S3.
+ *
+ * Responsabilidad arquitectónica:
+ * - Ruta HTTP: `POST /api/workshops/{id}/brochure-url`
+ * - Permisos / rol: Requiere JWT válido de Amazon Cognito y pertenencia al grupo `admin`.
+ * - Servicios AWS: Amazon DynamoDB (lectura/actualización de `brochureKey`) y Amazon S3 (Presigned URLs PUT/GET).
+ */
 import { GetObjectCommand, PutObjectCommand } from '@aws-sdk/client-s3';
 import { GetCommand, UpdateCommand } from '@aws-sdk/lib-dynamodb';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
@@ -8,6 +16,13 @@ import { getRequestOrigin, jsonResponse, problemResponse } from '../lib/response
 import { Keys } from '../lib/types';
 import { brochureUploadSchema, formatZodErrors, parseJsonBody } from '../lib/validation';
 
+/**
+ * Valida la solicitud y el rol de administrador, verifica la existencia del taller,
+ * genera Presigned URLs en S3 (PUT de 5 min y GET de 15 min) y persiste `brochureKey` en DynamoDB.
+ *
+ * @param event Evento HTTP de API Gateway con `pathParameters.id` y payload JSON `{ fileName, contentType }`.
+ * @returns Respuesta `200` con las URLs firmadas o error RFC 7807 (`400`/`401`/`403`/`404`/`422`/`500`).
+ */
 export async function handler(event: APIGatewayProxyEvent): Promise<APIGatewayProxyResult> {
   const origin = getRequestOrigin(event.headers);
   const tableName = process.env.WORKSHOPS_TABLE_NAME;
@@ -79,8 +94,10 @@ export async function handler(event: APIGatewayProxyEvent): Promise<APIGatewayPr
       });
     }
 
+    // Clave S3 con prefijo por taller y timestamp para evitar colisiones de nombre entre versiones
     const brochureKey = `brochures/${workshopId}/${Date.now()}-${validated.data.fileName}`;
 
+    // Emite en paralelo la Presigned URL de subida (5 min, ligada al Content-Type) y la de descarga (15 min)
     const [uploadUrl, downloadUrl] = await Promise.all([
       getSignedUrl(
         s3,
@@ -101,6 +118,7 @@ export async function handler(event: APIGatewayProxyEvent): Promise<APIGatewayPr
       ),
     ]);
 
+    // Registra la referencia S3 en los metadatos del taller (`PK=WORKSHOP#<id>`, `SK=META`)
     await ddb.send(
       new UpdateCommand({
         TableName: tableName,

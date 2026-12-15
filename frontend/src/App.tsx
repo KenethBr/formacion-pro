@@ -1,3 +1,9 @@
+/**
+ * @file Componente raíz de la aplicación FormaciónPro.
+ * Orquesta las vistas principales (catálogo público, inscripciones del estudiante y panel admin),
+ * la sesión de AWS Cognito, la paginación por cursor, las preferencias de tema/efectos y los modales.
+ */
+
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AdminWorkshopForm } from './components/AdminWorkshopForm';
 import { AuthModal } from './components/AuthModal';
@@ -30,6 +36,10 @@ function getInitialFx(): boolean {
   return true;
 }
 
+/**
+ * Componente raíz que administra el estado global de FormaciónPro:
+ * navegación entre vistas, filtros, paginación por cursor, sesión Cognito y efectos 8-bit.
+ */
 export function App() {
   const [theme, setTheme] = useState<'light' | 'dark'>(getInitialTheme);
   const [fxPref, setFxPref] = useState<boolean>(getInitialFx);
@@ -63,10 +73,12 @@ export function App() {
 
   const reducedMotion = usePrefersReducedMotion();
   const finePointer = useFinePointer();
+  // Los efectos interactivos solo se habilitan con mouse y sin preferencia de movimiento reducido
   const fxActive = fxPref && !reducedMotion && finePointer;
 
   useMouseParallax(fxActive);
 
+  // Easter egg: al completar la secuencia Konami muestra el banner retro y dispara partículas
   useKonami(() => {
     setKonamiUnlocked(true);
     setBurstTrigger({ x: window.innerWidth / 2, y: 140, id: Date.now() });
@@ -90,6 +102,7 @@ export function App() {
       .catch(() => setApiHealth('offline'));
   }, []);
 
+  // Soporta recarga inicial (reemplazo) y paginación por cursor de DynamoDB (append)
   const loadWorkshops = useCallback(
     async (opts?: { append?: boolean; cursor?: string | null }) => {
       const append = Boolean(opts?.append);
@@ -130,6 +143,7 @@ export function App() {
     }
     setLoadingRegistrations(true);
     try {
+      // Renueva el ID token de Cognito antes de consultar rutas protegidas por JWT
       const freshToken = (await getFreshIdToken()) || user.idToken;
       const res = await api.myRegistrations(freshToken);
       setMyRegistrations(res.items);
@@ -177,6 +191,7 @@ export function App() {
   }, []);
 
   function handleSelectView(view: ActiveView) {
+    // Limpia los filtros al entrar al panel admin para mostrar todos los talleres gestionables
     if (view === 'admin') {
       setCategory('ALL');
       setStatusFilter('ALL');
@@ -196,6 +211,7 @@ export function App() {
     setDeleting(true);
     setErrorMsg(null);
     try {
+      // Obtiene un ID token vigente en caso de que el guardado en estado haya expirado
       const freshToken = (await getFreshIdToken()) || user.idToken;
       await api.deleteWorkshop(confirmDelete.id, freshToken);
       setConfirmDelete(null);

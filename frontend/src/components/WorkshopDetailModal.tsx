@@ -1,3 +1,5 @@
+/** Modal de detalle de taller: consulta datos frescos (incluyendo brochure S3) y gestiona la inscripción. */
+
 import { useEffect, useState, type MouseEvent } from 'react';
 import { api, type Workshop } from '../lib/api';
 import { friendlyApiError } from '../lib/apiErrors';
@@ -7,6 +9,7 @@ import { PixelCalendarIcon, PixelCheckIcon, PixelDownloadIcon, PixelPinIcon } fr
 import { PixelSprite } from './PixelSprite';
 import { formatDateRange } from './WorkshopCard';
 
+/** Propiedades del modal `WorkshopDetailModal`. */
 interface WorkshopDetailModalProps {
   workshop: Workshop;
   user: AuthSessionUser | null;
@@ -17,6 +20,7 @@ interface WorkshopDetailModalProps {
   onBurst?: (x: number, y: number) => void;
 }
 
+/** Muestra el detalle actualizado de un taller, enlace de brochure firmado en S3 y botón de inscripción. */
 export function WorkshopDetailModal({
   workshop,
   user,
@@ -31,6 +35,7 @@ export function WorkshopDetailModal({
   const [registering, setRegistering] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
+  // Reconsulta el taller por ID al abrir para obtener cupos actualizados y la Presigned URL del brochure
   useEffect(() => {
     let active = true;
     setLoadingDetail(true);
@@ -74,6 +79,7 @@ export function WorkshopDetailModal({
     setRegistering(true);
     setFeedback(null);
     try {
+      // Renueva el ID token de Cognito antes de confirmar el cupo
       const freshToken = (await getFreshIdToken()) || user.idToken;
       const res = await api.registerWorkshop(detail.id, freshToken);
       if (res.alreadyRegistered) {

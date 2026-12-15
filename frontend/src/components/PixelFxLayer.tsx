@@ -1,11 +1,17 @@
+/** Capa fija de efectos 8-bit: dibuja estelas del cursor y explosiones de píxeles al hacer clic. */
+
 import { useEffect, useRef } from 'react';
 import { spawnBurst, spawnTrail } from '../lib/fx';
 
+/** Propiedades de la capa decorativa `PixelFxLayer`. */
 interface PixelFxLayerProps {
   enabled: boolean;
   burstTrigger?: { x: number; y: number; id: number } | null;
 }
 
+/**
+ * Renderiza el contenedor `aria-hidden` para partículas pixeladas y registra listeners globales de puntero.
+ */
 export function PixelFxLayer({ enabled, burstTrigger }: PixelFxLayerProps) {
   const layerRef = useRef<HTMLDivElement>(null);
 
@@ -16,6 +22,7 @@ export function PixelFxLayer({ enabled, burstTrigger }: PixelFxLayerProps) {
 
     let lastTrail = 0;
 
+    // Aplica throttle de 65 ms a la estela del mouse para evitar saturar el DOM
     const onPointerMove = (e: PointerEvent) => {
       if (e.pointerType !== 'mouse') return;
       const now = performance.now();
@@ -39,6 +46,7 @@ export function PixelFxLayer({ enabled, burstTrigger }: PixelFxLayerProps) {
     };
   }, [enabled]);
 
+  // Permite disparar ráfagas programáticas (ej. Konami, login o inscripción confirmada)
   useEffect(() => {
     if (!burstTrigger || !enabled || !layerRef.current) return;
     spawnBurst(layerRef.current, burstTrigger.x, burstTrigger.y);

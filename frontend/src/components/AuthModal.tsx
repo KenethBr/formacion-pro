@@ -1,3 +1,9 @@
+/**
+ * @file Modal de autenticación con AWS Cognito (inicio de sesión, registro y confirmación por correo).
+ * Incluye validación accesible con foco automático al primer campo inválido, medidor de seguridad
+ * de contraseña en vivo y límite de reenvío de código con temporizador.
+ */
+
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import {
   confirmSignUpUser,
@@ -14,6 +20,7 @@ import { PixelSprite } from './PixelSprite';
 
 type AuthMode = 'login' | 'signup' | 'confirm';
 
+/** Propiedades del modal de autenticación de usuarios. */
 interface AuthModalProps {
   onClose: () => void;
   onAuthenticated: (user: AuthSessionUser) => void;
@@ -32,6 +39,9 @@ const STRENGTH_LABELS = [
   'Segura',
 ] as const;
 
+/**
+ * Modal interactivo para iniciar sesión, crear cuenta o confirmar el código de 6 dígitos en Cognito.
+ */
 export function AuthModal({ onClose, onAuthenticated }: AuthModalProps) {
   const [mode, setMode] = useState<AuthMode>('login');
   const [email, setEmail] = useState('');
@@ -204,6 +214,7 @@ export function AuthModal({ onClose, onAuthenticated }: AuthModalProps) {
       }
     } catch (err) {
       const translated = translateAuthError(err, mode);
+      // Si Cognito indica cuenta sin verificar, redirige automáticamente a la pestaña de confirmación
       if (translated.needsConfirmation) {
         setMode('confirm');
         setFieldErrors({});
@@ -213,6 +224,7 @@ export function AuthModal({ onClose, onAuthenticated }: AuthModalProps) {
         return;
       }
 
+      // Un error de campo único se muestra inline; errores múltiples o generales van en el banner superior
       if (translated.fields.length === 1) {
         const onlyField = translated.fields[0];
         setFieldErrors({ [onlyField]: translated.message });

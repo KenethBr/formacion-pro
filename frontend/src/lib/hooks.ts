@@ -1,5 +1,17 @@
+/**
+ * @file Hooks personalizados de React para accesibilidad, animaciones 8-bit e interacción.
+ * Incluye detección de `prefers-reduced-motion` y puntero fino, paralaje por mouse,
+ * contadores animados, máquina de escribir, inclinación 3D y secuencia Konami.
+ */
+
 import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 
+/**
+ * Evalúa de forma reactiva una media query CSS usando `window.matchMedia`.
+ *
+ * @param query - Expresión de media query (por ejemplo, `(prefers-reduced-motion: reduce)`).
+ * @returns `true` mientras la media query coincida con el entorno actual.
+ */
 export function useMediaQuery(query: string): boolean {
   const [matches, setMatches] = useState(() => typeof window !== 'undefined' && window.matchMedia(query).matches);
 
@@ -14,10 +26,18 @@ export function useMediaQuery(query: string): boolean {
   return matches;
 }
 
+/** Indica si el usuario solicitó reducir animaciones a nivel del sistema operativo (`prefers-reduced-motion`). */
 export const usePrefersReducedMotion = () => useMediaQuery('(prefers-reduced-motion: reduce)');
+
+/** Indica si el dispositivo dispone de puntero preciso con soporte de hover (mouse/trackpad). */
 export const useFinePointer = () => useMediaQuery('(hover: hover) and (pointer: fine)');
 
-/** Publica la posicion del mouse (-1 a 1) en --mx / --my para crear paralaje con CSS. */
+/**
+ * Publica la posición normalizada del mouse (`-1` a `1`) en las variables CSS `--mx` y `--my`
+ * del elemento raíz para impulsar efectos de paralaje sin provocar re-renders en React.
+ *
+ * @param enabled - Activa o restablece el seguimiento según preferencias de movimiento y puntero.
+ */
 export function useMouseParallax(enabled: boolean): void {
   useEffect(() => {
     const root = document.documentElement;
@@ -31,6 +51,7 @@ export function useMouseParallax(enabled: boolean): void {
     let tx = 0;
     let ty = 0;
 
+    // Agrupa escrituras al DOM en un único requestAnimationFrame por cuadro
     const onMove = (e: PointerEvent) => {
       if (e.pointerType !== 'mouse') return;
       tx = (e.clientX / window.innerWidth - 0.5) * 2;
@@ -51,7 +72,11 @@ export function useMouseParallax(enabled: boolean): void {
   }, [enabled]);
 }
 
-/** Devuelve true cuando el elemento entra en pantalla (una sola vez). */
+/**
+ * Observa la entrada de un elemento en el viewport mediante `IntersectionObserver` (una sola vez).
+ *
+ * @returns Tupla `[ref, visible]` donde `visible` cambia a `true` al intersectar la pantalla.
+ */
 export function useReveal<T extends HTMLElement>(): [React.RefObject<T | null>, boolean] {
   const ref = useRef<T | null>(null);
   const [visible, setVisible] = useState(false);
@@ -79,7 +104,14 @@ export function useReveal<T extends HTMLElement>(): [React.RefObject<T | null>, 
   return [ref, visible];
 }
 
-/** Anima un numero desde su valor anterior hasta el objetivo. */
+/**
+ * Anima un contador numérico con suavizado cúbico desde su último valor hasta `target`.
+ * Respeta `prefers-reduced-motion` actualizando el número de forma inmediata cuando está activo.
+ *
+ * @param target - Valor numérico final a mostrar.
+ * @param duration - Duración de la transición en milisegundos.
+ * @returns Valor interpolado actual listo para renderizar.
+ */
 export function useCountUp(target: number, duration = 420): number {
   const reduced = usePrefersReducedMotion();
   const [value, setValue] = useState(target);
@@ -111,7 +143,14 @@ export function useCountUp(target: number, duration = 420): number {
   return value;
 }
 
-/** Efecto maquina de escribir que rota entre frases. `phrases` debe ser una constante estable. */
+/**
+ * Efecto de máquina de escribir que escribe, pausa y borra ciclando entre una lista de frases.
+ * Cuando `enabled` es `false` (por ejemplo con movimiento reducido), muestra la primera frase estática.
+ *
+ * @param phrases - Arreglo constante y estable de frases a rotar.
+ * @param enabled - Controla si la animación está activa.
+ * @returns Subcadena visible en el instante actual.
+ */
 export function useTypewriter(phrases: readonly string[], enabled: boolean): string {
   const [text, setText] = useState(enabled ? '' : (phrases[0] ?? ''));
 
@@ -157,7 +196,13 @@ export function useTypewriter(phrases: readonly string[], enabled: boolean): str
   return text;
 }
 
-/** Inclinacion 3D con brillo que sigue al mouse (solo punteros finos). */
+/**
+ * Proporciona manejadores de puntero para inclinar tarjetas en 3D y mover el halo de brillo
+ * mediante las variables CSS `--rx`, `--ry`, `--gx` y `--gy` (solo para mouse).
+ *
+ * @param enabled - Activa el cálculo de inclinación cuando los efectos visuales están habilitados.
+ * @returns Objeto con `onPointerMove` y `onPointerLeave` para enlazar a un elemento JSX.
+ */
 export function useTilt(enabled: boolean) {
   const onPointerMove = useCallback(
     (e: ReactPointerEvent<HTMLElement>) => {
@@ -185,7 +230,12 @@ export function useTilt(enabled: boolean) {
 
 const KONAMI = ['arrowup', 'arrowup', 'arrowdown', 'arrowdown', 'arrowleft', 'arrowright', 'arrowleft', 'arrowright', 'b', 'a'];
 
-/** Detecta el codigo Konami (↑↑↓↓←→←→BA). */
+/**
+ * Escucha globalmente la secuencia de teclado del código Konami (`↑↑↓↓←→←→BA`)
+ * e invoca el callback al completarla, ignorando pulsaciones dentro de campos de formulario.
+ *
+ * @param onSuccess - Callback ejecutado cada vez que el usuario completa la secuencia.
+ */
 export function useKonami(onSuccess: () => void): void {
   const callbackRef = useRef(onSuccess);
 
@@ -206,6 +256,7 @@ export function useKonami(onSuccess: () => void): void {
           callbackRef.current();
         }
       } else {
+        // Si la tecla rompe la secuencia pero coincide con el inicio (ArrowUp), reinicia en 1
         index = key === KONAMI[0] ? 1 : 0;
       }
     };

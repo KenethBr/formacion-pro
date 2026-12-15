@@ -69,11 +69,21 @@ describe('Workshops API handlers', () => {
   });
 
   it('returns 200 ok on /healthz', async () => {
-    const res = await healthHandler(makeEvent({ path: '/healthz' }));
+    const res = await healthHandler(makeEvent({ path: '/healthz', resource: '/healthz' }));
     expect(res.statusCode).toBe(200);
     const body = JSON.parse(res.body);
     expect(body.status).toBe('ok');
     expect(body.service).toBe('formacionpro-api');
+  });
+
+  it('returns 200 API index with endpoints on root /', async () => {
+    const res = await healthHandler(makeEvent({ path: '/', resource: '/' }));
+    expect(res.statusCode).toBe(200);
+    const body = JSON.parse(res.body);
+    expect(body.status).toBe('ok');
+    expect(body.service).toBe('formacionpro-api');
+    expect(body.endpoints.health).toBe('/api/healthz');
+    expect(body.endpoints.workshops).toBe('/api/workshops');
   });
 
   it('lists workshops paginated using GSI1 and returns nextCursor', async () => {

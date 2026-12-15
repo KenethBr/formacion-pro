@@ -1,14 +1,17 @@
 /**
- * Sprites pixel-art originales dibujados a mano como mapas de caracteres.
- * Cada caracter apunta a un color de la paleta; "." es transparente.
- * Se renderizan como SVG (rectas fusionadas por fila), por lo que no hay
- * imagenes externas, no pesan nada y se ven nitidos en cualquier tamano.
+ * @file Catálogo de sprites pixel-art originales definidos como mapas de caracteres ASCII.
+ * Cada carácter apunta a un color de la paleta y `"."` representa un píxel transparente.
+ * Se compilan a rectángulos SVG fusionados por fila (run-length horizontal) para evitar
+ * imágenes externas y mantener bordes nítidos a cualquier escala.
  */
+
+/** Definición matricial y paleta cromática de un sprite pixel-art. */
 export interface SpriteDef {
   grid: string[];
   palette: Record<string, string>;
 }
 
+/** Rectángulo horizontal optimizado listo para renderizarse como `<rect>` dentro de un SVG. */
 export interface SpriteRect {
   x: number;
   y: number;
@@ -16,6 +19,7 @@ export interface SpriteRect {
   color: string;
 }
 
+/** Biblioteca de sprites pixel-art disponibles en toda la interfaz. */
 export const SPRITES = {
   // Mascota original: roedor electrico amarillo (inspirado en el estilo clasico, diseno propio)
   chispa: {
@@ -248,9 +252,16 @@ export const SPRITES = {
   },
 } satisfies Record<string, SpriteDef>;
 
+/** Identificador tipado de cualquiera de los sprites definidos en `SPRITES`. */
 export type SpriteName = keyof typeof SPRITES;
 
-/** Convierte el mapa de caracteres en rectangulos SVG (una por tramo de color). */
+/**
+ * Compila la matriz de caracteres de un sprite en rectángulos SVG fusionando
+ * píxeles contiguos del mismo color en cada fila para reducir nodos DOM.
+ *
+ * @param def - Definición del sprite (matriz de caracteres y paleta).
+ * @returns Lista de rectángulos SVG posicionados en coordenadas de la cuadrícula.
+ */
 export function buildRects(def: SpriteDef): SpriteRect[] {
   const rects: SpriteRect[] = [];
   def.grid.forEach((row, y) => {
@@ -271,7 +282,12 @@ export function buildRects(def: SpriteDef): SpriteRect[] {
   return rects;
 }
 
-/** Categoria de taller -> sprite que la representa. */
+/**
+ * Asocia el nombre de una categoría de taller con su sprite pixel-art representativo.
+ *
+ * @param category - Nombre de la categoría del taller (insensible a mayúsculas y espacios).
+ * @returns Nombre del sprite correspondiente, o `'star'` por defecto.
+ */
 export function categorySprite(category: string): SpriteName {
   switch (category.trim().toLowerCase()) {
     case 'cloud':

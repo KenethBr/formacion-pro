@@ -1,6 +1,12 @@
+/**
+ * @file Campo de contraseña reutilizable con botón accesible para alternar visibilidad.
+ * Expone `forwardRef` para permitir foco programático ante errores de validación y enlaza atributos ARIA.
+ */
+
 import { forwardRef, useState } from 'react';
 import { PixelSprite } from './PixelSprite';
 
+/** Propiedades del control `PasswordInput`. */
 interface PasswordInputProps {
   id: string;
   value: string;
@@ -13,6 +19,10 @@ interface PasswordInputProps {
   disabled?: boolean;
 }
 
+/**
+ * Input de contraseña con alternador "VER / OCULTAR", soporte de `aria-invalid`/`aria-describedby`
+ * y referencia reenviada al `<input>` nativo.
+ */
 export const PasswordInput = forwardRef<HTMLInputElement, PasswordInputProps>(function PasswordInput(
   { id, value, onChange, onBlur, placeholder, autoComplete, invalid, describedBy, disabled },
   ref

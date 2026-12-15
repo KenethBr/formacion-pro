@@ -1,10 +1,22 @@
+/**
+ * @file Traducción de errores HTTP y RFC 7807 provenientes del backend a mensajes amigables en español.
+ */
+
 import { ApiError } from './api';
 
-/** Mensaje claro en espanol para cualquier error al hablar con la API. */
+/**
+ * Convierte un error capturado al invocar la API en un mensaje claro en español para la interfaz.
+ * Mapea códigos HTTP y títulos RFC 7807 específicos del dominio de talleres.
+ *
+ * @param err - Error lanzado por el cliente HTTP o cualquier excepción desconocida.
+ * @param fallback - Mensaje por defecto si el error no corresponde a un caso conocido.
+ * @returns Mensaje localizado listo para mostrarse al usuario.
+ */
 export function friendlyApiError(err: unknown, fallback = 'Ocurrió un problema. Inténtalo de nuevo.'): string {
   if (!(err instanceof ApiError)) return fallback;
 
   switch (err.status) {
+    // Estado 0 representa fallo de red o CORS antes de recibir respuesta HTTP
     case 0:
       return 'No pudimos conectarnos con el servidor. Revisa tu conexión e inténtalo de nuevo.';
     case 401:
@@ -14,6 +26,7 @@ export function friendlyApiError(err: unknown, fallback = 'Ocurrió un problema.
     case 404:
       return 'No encontramos el taller solicitado. Puede haber sido eliminado.';
     case 409:
+      // Los conflictos 409 se desambiguan mediante el campo `title` de RFC 7807
       switch (err.title) {
         case 'Workshop Full':
           return 'Este taller ya no tiene cupos disponibles.';
@@ -50,7 +63,13 @@ const FIELD_MESSAGES: Record<string, string> = {
   status: 'El estado debe ser "programado" o "cancelado".',
 };
 
-/** Convierte los errores por campo del backend (en ingles) en mensajes en espanol. */
+/**
+ * Convierte la lista de errores de validación por campo devuelta por el backend (en inglés)
+ * en un mapa `{ campo: mensaje }` en español.
+ *
+ * @param errors - Lista opcional de errores estructurados provenientes de `ApiError.errors`.
+ * @returns Diccionario indexado por nombre de campo con mensajes localizados.
+ */
 export function translateFieldErrors(
   errors?: Array<{ field: string; message: string }>
 ): Record<string, string> {

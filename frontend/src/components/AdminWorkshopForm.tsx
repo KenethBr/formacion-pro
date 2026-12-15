@@ -1,8 +1,15 @@
+/**
+ * @file Modal de creación y edición de talleres para usuarios con rol `admin`.
+ * Valida los campos localmente y contra RFC 7807 del backend, y sube el brochure opcional
+ * directamente a Amazon S3 mediante una Presigned URL temporal.
+ */
+
 import { useEffect, useState, type FormEvent } from 'react';
 import { api, ApiError, type Workshop, type WorkshopInput, type WorkshopStatus } from '../lib/api';
 import { friendlyApiError, translateFieldErrors } from '../lib/apiErrors';
 import { getFreshIdToken } from '../lib/auth';
 
+/** Propiedades del formulario modal de administración de talleres. */
 interface AdminWorkshopFormProps {
   initial?: Workshop | null;
   token: string;
@@ -12,12 +19,16 @@ interface AdminWorkshopFormProps {
 
 const CATEGORIES = ['Cloud', 'DevOps', 'Backend', 'Frontend', 'Seguridad', 'Datos', 'IA'];
 
+// Convierte una fecha ISO a formato `YYYY-MM-DDTHH:mm` en hora local para `<input type="datetime-local">`
 function toLocalDateTimeInput(iso?: string): string {
   const date = iso ? new Date(iso) : new Date(Date.now() + 48 * 60 * 60 * 1000);
   const pad = (n: number) => String(n).padStart(2, '0');
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 
+/**
+ * Formulario modal para crear o actualizar un taller y adjuntar su brochure en S3.
+ */
 export function AdminWorkshopForm({ initial, token, onClose, onSaved }: AdminWorkshopFormProps) {
   const [name, setName] = useState(initial?.name || '');
   const [description, setDescription] = useState(initial?.description || '');
@@ -95,11 +106,13 @@ export function AdminWorkshopForm({ initial, token, onClose, onSaved }: AdminWor
 
     setSubmitting(true);
     try {
+      // Refresca el ID token de Cognito antes de ejecutar operaciones administrativas
       const freshToken = (await getFreshIdToken()) || token;
       const saved = initial
         ? await api.updateWorkshop(initial.id, payload, freshToken)
         : await api.createWorkshop(payload, freshToken);
 
+      // Si se adjuntó archivo, solicita Presigned URL y realiza PUT binario directo al bucket privado S3
       if (brochureFile) {
         const safeName = brochureFile.name.replace(/[^a-zA-Z0-9._-]/g, '_');
         const allowedTypes = ['application/pdf', 'image/png', 'image/jpeg', 'image/webp'];
@@ -111,6 +124,7 @@ export function AdminWorkshopForm({ initial, token, onClose, onSaved }: AdminWor
           body: brochureFile,
         });
         if (!uploadRes.ok) {
+          // El taller ya quedó persistido en DynamoDB; refresca la lista antes de informar el fallo en S3
           onSaved();
           throw new Error('El taller se guardó, pero falló la subida del brochure a S3.');
         }

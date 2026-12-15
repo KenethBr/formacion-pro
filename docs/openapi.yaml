@@ -208,6 +208,13 @@ components:
               message:
                 type: string
 paths:
+  /:
+    get:
+      summary: Indice JSON de la API con estado y listado de rutas
+      tags: [Operations]
+      responses:
+        '200':
+          description: Indice de la API y estado operativo
   /healthz:
     get:
       summary: Health check para smoke tests post-deploy

@@ -1,3 +1,8 @@
+/**
+ * Stack de API (`ApiStack`): API Gateway REST (stage `/api`), autorizador Cognito JWT,
+ * validadores JSON Schema, 9 funciones Lambda con mínimo privilegio IAM y CodeDeploy Blue/Green & Canary.
+ * Depende de `DataStack`, `AuthStack` y `EventsStack`; exporta `restApi`, `monitoredFunctions` y CfnOutputs.
+ */
 import * as path from 'path';
 import { CfnOutput, Duration, Stack, type StackProps } from 'aws-cdk-lib';
 import * as apigateway from 'aws-cdk-lib/aws-apigateway';
@@ -13,6 +18,7 @@ import type * as s3 from 'aws-cdk-lib/aws-s3';
 import type { Construct } from 'constructs';
 import type { StageConfig } from './config';
 
+/** Propiedades de entrada para `ApiStack`. */
 export interface ApiStackProps extends StackProps {
   config: StageConfig;
   workshopsTable: dynamodb.ITable;
@@ -21,6 +27,7 @@ export interface ApiStackProps extends StackProps {
   eventBus: events.IEventBus;
 }
 
+/** Expone la API REST serverless de talleres, inscripciones y folletos sobre API Gateway y Lambda. */
 export class ApiStack extends Stack {
   public readonly restApi: apigateway.RestApi;
   public readonly apiStageName = 'api';
@@ -36,6 +43,7 @@ export class ApiStack extends Stack {
       removalPolicy: config.removalPolicy,
     });
 
+    // API Gateway REST regional (stage /api) con X-Ray, métricas, throttling y access logs JSON
     this.restApi = new apigateway.RestApi(this, 'WorkshopsRestApi', {
       restApiName: `${config.projectName}-api-${config.stage}`,
       description: `FormacionPro Serverless Workshops REST API (${config.stage})`,
@@ -69,7 +77,7 @@ export class ApiStack extends Stack {
       },
     });
 
-    // Ensure CORS headers are present on API Gateway 4XX / 5XX gateway responses
+    // Asegura cabeceras CORS también en respuestas 4XX/5XX generadas directamente por API Gateway (ej. 401/403)
     const corsResponseHeaders = {
       'gatewayresponse.header.Access-Control-Allow-Origin': "'*'",
       'gatewayresponse.header.Access-Control-Allow-Headers':
@@ -87,7 +95,7 @@ export class ApiStack extends Stack {
       responseHeaders: corsResponseHeaders,
     });
 
-    // Usage Plan with throttling and daily quota
+    // Usage Plan con throttling y cuota diaria para control de abuso y costos
     const usagePlan = this.restApi.addUsagePlan('DefaultUsagePlan', {
       name: `${config.projectName}-usage-plan-${config.stage}`,
       throttle: {
@@ -101,7 +109,7 @@ export class ApiStack extends Stack {
     });
     usagePlan.addApiStage({ stage: this.restApi.deploymentStage });
 
-    // Cognito JWT Authorizer for protected student and admin routes
+    // Autorizador JWT de Cognito para rutas protegidas de estudiantes y administradores
     const cognitoAuthorizer = new apigateway.CognitoUserPoolsAuthorizer(this, 'CognitoAuthorizer', {
       authorizerName: `${config.projectName}-cognito-auth-${config.stage}`,
       cognitoUserPools: [userPool],
@@ -113,7 +121,7 @@ export class ApiStack extends Stack {
       authorizationType: apigateway.AuthorizationType.COGNITO,
     };
 
-    // Request validator + JSON Schema models
+    // Validador de request y modelos JSON Schema para rechazar payloads inválidos antes de invocar Lambda
     const bodyValidator = new apigateway.RequestValidator(this, 'BodyRequestValidator', {
       restApi: this.restApi,
       requestValidatorName: `${config.projectName}-body-validator-${config.stage}`,
@@ -165,6 +173,7 @@ export class ApiStack extends Stack {
       },
     });
 
+    /** Crea una función Lambda Node.js 22 ARM64 con LogGroup dedicado, X-Ray y registro en `monitoredFunctions`. */
     const createFn = (
       constructId: string,
       fileName: string,
@@ -205,6 +214,7 @@ export class ApiStack extends Stack {
       return fn;
     };
 
+    /** Envuelve una Lambda con alias `live`, alarma CloudWatch y CodeDeploy (Canary en prod, Blue/Green en dev) con rollback automático. */
     const withBlueGreenAlias = (fn: NodejsFunction, idPrefix: string): lambda.Alias => {
       const alias = new lambda.Alias(this, `${idPrefix}LiveAlias`, {
         aliasName: 'live',
@@ -238,17 +248,17 @@ export class ApiStack extends Stack {
       return alias;
     };
 
-    // 1. GET /healthz (zero table permissions - strict least privilege)
+    // 1. GET /healthz — sin permisos de datos (mínimo privilegio IAM estricto)
     const healthFn = createFn('HealthFn', 'health.ts', 'health');
 
-    // 2. GET /workshops (read-only table permissions + CodeDeploy alias)
+    // 2. GET /workshops — solo lectura en DynamoDB + alias CodeDeploy
     const listWorkshopsFn = createFn('ListWorkshopsFn', 'list-workshops.ts', 'list-workshops', {
       WORKSHOPS_TABLE_NAME: workshopsTable.tableName,
     });
     workshopsTable.grantReadData(listWorkshopsFn);
     const listWorkshopsLive = withBlueGreenAlias(listWorkshopsFn, 'ListWorkshops');
 
-    // 3. GET /workshops/{id} (read table + read S3 for presigned brochure download)
+    // 3. GET /workshops/{id} — lectura en DynamoDB y lectura en S3 para presigned URL de descarga
     const getWorkshopFn = createFn('GetWorkshopFn', 'get-workshop.ts', 'get-workshop', {
       WORKSHOPS_TABLE_NAME: workshopsTable.tableName,
       ASSETS_BUCKET_NAME: assetsBucket.bucketName,
@@ -256,7 +266,7 @@ export class ApiStack extends Stack {
     workshopsTable.grantReadData(getWorkshopFn);
     assetsBucket.grantRead(getWorkshopFn);
 
-    // 4. POST /workshops (write table + PutEvents on EventBridge)
+    // 4. POST /workshops — solo escritura en DynamoDB + PutEvents en EventBridge
     const createWorkshopFn = createFn('CreateWorkshopFn', 'create-workshop.ts', 'create-workshop', {
       WORKSHOPS_TABLE_NAME: workshopsTable.tableName,
       EVENT_BUS_NAME: eventBus.eventBusName,
@@ -264,7 +274,7 @@ export class ApiStack extends Stack {
     workshopsTable.grantWriteData(createWorkshopFn);
     eventBus.grantPutEventsTo(createWorkshopFn);
 
-    // 5. PUT /workshops/{id} (read/write table + PutEvents)
+    // 5. PUT /workshops/{id} — lectura/escritura en DynamoDB + PutEvents
     const updateWorkshopFn = createFn('UpdateWorkshopFn', 'update-workshop.ts', 'update-workshop', {
       WORKSHOPS_TABLE_NAME: workshopsTable.tableName,
       EVENT_BUS_NAME: eventBus.eventBusName,
@@ -272,7 +282,7 @@ export class ApiStack extends Stack {
     workshopsTable.grantReadWriteData(updateWorkshopFn);
     eventBus.grantPutEventsTo(updateWorkshopFn);
 
-    // 6. DELETE /workshops/{id} (read/write table + PutEvents)
+    // 6. DELETE /workshops/{id} — lectura/escritura en DynamoDB + PutEvents
     const deleteWorkshopFn = createFn('DeleteWorkshopFn', 'delete-workshop.ts', 'delete-workshop', {
       WORKSHOPS_TABLE_NAME: workshopsTable.tableName,
       EVENT_BUS_NAME: eventBus.eventBusName,
@@ -280,7 +290,7 @@ export class ApiStack extends Stack {
     workshopsTable.grantReadWriteData(deleteWorkshopFn);
     eventBus.grantPutEventsTo(deleteWorkshopFn);
 
-    // 7. POST /workshops/{id}/register (read/write table + PutEvents + CodeDeploy alias)
+    // 7. POST /workshops/{id}/register — lectura/escritura en DynamoDB + PutEvents + alias CodeDeploy
     const registerWorkshopFn = createFn('RegisterWorkshopFn', 'register-workshop.ts', 'register-workshop', {
       WORKSHOPS_TABLE_NAME: workshopsTable.tableName,
       EVENT_BUS_NAME: eventBus.eventBusName,
@@ -289,13 +299,13 @@ export class ApiStack extends Stack {
     eventBus.grantPutEventsTo(registerWorkshopFn);
     const registerWorkshopLive = withBlueGreenAlias(registerWorkshopFn, 'RegisterWorkshop');
 
-    // 8. GET /me/registrations (read-only table)
+    // 8. GET /me/registrations — solo lectura en DynamoDB
     const myRegistrationsFn = createFn('MyRegistrationsFn', 'my-registrations.ts', 'my-registrations', {
       WORKSHOPS_TABLE_NAME: workshopsTable.tableName,
     });
     workshopsTable.grantReadData(myRegistrationsFn);
 
-    // 9. POST /workshops/{id}/brochure-url (read/write table + read/write S3 assets)
+    // 9. POST /workshops/{id}/brochure-url — lectura/escritura en DynamoDB y en bucket S3 de assets
     const brochureUrlFn = createFn('BrochureUrlFn', 'brochure-url.ts', 'brochure-url', {
       WORKSHOPS_TABLE_NAME: workshopsTable.tableName,
       ASSETS_BUCKET_NAME: assetsBucket.bucketName,
@@ -303,9 +313,12 @@ export class ApiStack extends Stack {
     workshopsTable.grantReadWriteData(brochureUrlFn);
     assetsBucket.grantReadWrite(brochureUrlFn);
 
-    // Wire API Gateway resources
+    // Cableado de rutas y métodos HTTP en API Gateway
+    const healthIntegration = new apigateway.LambdaIntegration(healthFn);
+    this.restApi.root.addMethod('GET', healthIntegration);
+
     const healthResource = this.restApi.root.addResource('healthz');
-    healthResource.addMethod('GET', new apigateway.LambdaIntegration(healthFn));
+    healthResource.addMethod('GET', healthIntegration);
 
     const workshopsResource = this.restApi.root.addResource('workshops');
     workshopsResource.addMethod('GET', new apigateway.LambdaIntegration(listWorkshopsLive));

@@ -1,14 +1,21 @@
+/**
+ * @file Mapeo de excepciones de AWS Cognito a mensajes de error en español y campos afectados.
+ */
+
+/** Identificadores de los campos del formulario de autenticación. */
 export type AuthField = 'email' | 'password' | 'confirmPassword' | 'name' | 'code';
 
+/** Resultado normalizado tras traducir un error de autenticación. */
 export interface TranslatedAuthError {
-  /** Mensaje claro en espanol para mostrar al usuario */
+  /** Mensaje claro en español para mostrar al usuario. */
   message: string;
-  /** Campos que deben marcarse en rojo. Si es uno solo, el mensaje va bajo ese campo */
+  /** Campos que deben marcarse como inválidos; si es uno solo, el mensaje se muestra bajo ese campo. */
   fields: AuthField[];
-  /** La cuenta existe pero falta confirmar el correo */
+  /** Indica que la cuenta existe pero requiere confirmar el código enviado por correo. */
   needsConfirmation?: boolean;
 }
 
+/** Flujo de autenticación desde el que se originó el error. */
 export type AuthContext = 'login' | 'signup' | 'confirm' | 'resend';
 
 const GENERIC = 'Ocurrió un error inesperado. Inténtalo de nuevo en unos segundos.';
@@ -28,12 +35,25 @@ function errorMessage(err: unknown): string {
   return '';
 }
 
-/** Crea un error con codigo propio (usado por lib/auth.ts). */
+/**
+ * Crea una instancia de `Error` enriquecida con la propiedad `code` para emular códigos de Cognito.
+ *
+ * @param code - Código identificador del error (por ejemplo, `AuthNotConfigured`).
+ * @param message - Descripción técnica del error.
+ * @returns Instancia de `Error` con el código adjunto.
+ */
 export function createAuthError(code: string, message: string): Error {
   return Object.assign(new Error(message), { code });
 }
 
-/** Traduce los errores de Cognito a mensajes claros en espanol. */
+/**
+ * Traduce los códigos de error de AWS Cognito (y fallos de red) a mensajes en español
+ * junto con los campos que la interfaz debe resaltar.
+ *
+ * @param err - Excepción devuelta por `amazon-cognito-identity-js` o por `lib/auth.ts`.
+ * @param context - Flujo actual (`login`, `signup`, `confirm` o `resend`) para ajustar el mensaje.
+ * @returns Objeto con el mensaje localizado, los campos afectados y señales de flujo.
+ */
 export function translateAuthError(err: unknown, context: AuthContext): TranslatedAuthError {
   const code = errorCode(err);
   const raw = errorMessage(err).toLowerCase();
@@ -54,6 +74,7 @@ export function translateAuthError(err: unknown, context: AuthContext): Translat
       };
     case 'NotAuthorizedException':
     case 'UserNotFoundException':
+      // Cognito agrupa bloqueos y cuentas deshabilitadas bajo NotAuthorizedException; se distinguen por el texto
       if (raw.includes('attempts exceeded')) {
         return {
           message: 'Superaste el número de intentos permitidos. Espera unos minutos antes de volver a intentarlo.',

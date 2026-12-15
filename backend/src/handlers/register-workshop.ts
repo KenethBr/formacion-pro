@@ -1,3 +1,12 @@
+/**
+ * Handler Lambda para inscribir a un usuario autenticado en un taller de forma atómica e idempotente.
+ *
+ * Responsabilidad arquitectónica:
+ * - Ruta HTTP: `POST /api/workshops/{id}/register` (desplegado con alias `live` y CodeDeploy Blue/Green).
+ * - Permisos / rol: Requiere JWT válido de Amazon Cognito (`student` o `admin`).
+ * - Servicios AWS: Amazon DynamoDB (`TransactWriteCommand` multi-ítem en tabla única)
+ *   y Amazon EventBridge (publicación no bloqueante del evento `STUDENT_REGISTERED`).
+ */
 import { PutEventsCommand } from '@aws-sdk/client-eventbridge';
 import { GetCommand, TransactWriteCommand } from '@aws-sdk/lib-dynamodb';
 import type { APIGatewayProxyEvent, APIGatewayProxyResult } from 'aws-lambda';
@@ -12,6 +21,15 @@ import {
   type WorkshopDynamoItem,
 } from '../lib/types';
 
+/**
+ * Registra al usuario en el taller garantizando idempotencia y control de cupo bajo concurrencia.
+ * Ejecuta una transacción atómica en DynamoDB que inserta la inscripción, su espejo por usuario,
+ * los metadatos de usuario e incrementa `registeredCount` de forma condicional.
+ *
+ * @param event Evento HTTP de API Gateway con `pathParameters.id` y claims JWT de Cognito.
+ * @returns Respuesta `201` si es nueva inscripción, `200` (`alreadyRegistered: true`) si ya existía,
+ *   o error RFC 7807 (`400`/`401`/`404`/`409`/`500`).
+ */
 export async function handler(event: APIGatewayProxyEvent): Promise<APIGatewayProxyResult> {
   const origin = getRequestOrigin(event.headers);
   const tableName = process.env.WORKSHOPS_TABLE_NAME;
@@ -43,6 +61,7 @@ export async function handler(event: APIGatewayProxyEvent): Promise<APIGatewayPr
   const { ddb, eventBridge } = getClients();
 
   try {
+    // Verifica en paralelo la existencia del taller y si el usuario ya cuenta con una inscripción previa
     const [workshopRes, existingRegRes] = await Promise.all([
       ddb.send(
         new GetCommand({
@@ -71,6 +90,7 @@ export async function handler(event: APIGatewayProxyEvent): Promise<APIGatewayPr
       });
     }
 
+    // Respuesta idempotente temprana si el usuario ya estaba inscrito en este taller
     if (existingRegRes.Item) {
       const reg = existingRegRes.Item as RegistrationDynamoItem;
       return jsonResponse(
@@ -137,6 +157,9 @@ export async function handler(event: APIGatewayProxyEvent): Promise<APIGatewayPr
       updatedAt: now,
     };
 
+    // Transacción atómica single-table (4 operaciones):
+    // [0] Inscripción única (falla si ya existe), [1] espejo del usuario, [2] perfil del usuario
+    // y [3] incremento condicional de `registeredCount` validando estado `scheduled` y cupo disponible
     await ddb.send(
       new TransactWriteCommand({
         TransactItems: [
@@ -185,6 +208,7 @@ export async function handler(event: APIGatewayProxyEvent): Promise<APIGatewayPr
       })
     );
 
+    // Publicación no bloqueante en EventBridge: un fallo de mensajería no revierte la inscripción ya confirmada
     if (eventBusName) {
       try {
         await eventBridge.send(
@@ -224,6 +248,8 @@ export async function handler(event: APIGatewayProxyEvent): Promise<APIGatewayPr
       { requestOrigin: origin }
     );
   } catch (err: unknown) {
+    // Traduce cancelaciones concurrentes de `TransactWriteCommand` según el índice de operación fallida:
+    // [0] => inscripción duplicada en carrera (idempotente `200`), [3] => taller lleno o cancelado (`409`)
     const txErr = err as { name?: string; CancellationReasons?: Array<{ Code?: string }> };
     if (txErr?.name === 'TransactionCanceledException') {
       const reasons = txErr.CancellationReasons || [];

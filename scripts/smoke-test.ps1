@@ -1,3 +1,17 @@
+<#
+.SYNOPSIS
+  Ejecuta pruebas de humo (smoke tests) post-despliegue contra CloudFront y la API REST.
+.DESCRIPTION
+  Verifica cuatro puntos criticos del despliegue en vivo:
+  1) Disponibilidad del frontend (`GET /` -> HTTP 200).
+  2) Estado saludable del backend (`GET /api/healthz` -> `status=ok`).
+  3) Consulta publica del catalogo (`GET /api/workshops`).
+  4) Proteccion Cognito en rutas de escritura (`POST /api/workshops` sin JWT -> HTTP 401).
+.PARAMETER BaseUrl
+  URL base publica de CloudFront. Si se omite, se lee de `infra/cdk-outputs-<Stage>.json`.
+.PARAMETER Stage
+  Entorno cuyos outputs CDK se consultan cuando no se pasa `-BaseUrl`. Por defecto `dev`.
+#>
 param(
   [string]$BaseUrl = "",
   [string]$Stage = "dev"

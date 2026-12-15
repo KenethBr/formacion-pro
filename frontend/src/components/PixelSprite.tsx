@@ -1,19 +1,25 @@
+/** Renderizador SVG memoizado para los sprites pixel-art definidos en `lib/sprites.ts`. */
+
 import { memo, useMemo, type CSSProperties } from 'react';
 import { buildRects, SPRITES, type SpriteName } from '../lib/sprites';
 
+/** Propiedades de tamaño, orientación y accesibilidad para `PixelSprite`. */
 interface PixelSpriteProps {
   name: SpriteName;
-  /** Ancho en px (se ignora con `fluid`) */
+  /** Ancho en px (se ignora con `fluid`). */
   size?: number;
-  /** Ocupa el 100% del ancho de su contenedor */
+  /** Ocupa el 100% del ancho de su contenedor. */
   fluid?: boolean;
   flip?: boolean;
   className?: string;
   style?: CSSProperties;
-  /** Si se indica, el sprite se anuncia a lectores de pantalla; si no, es decorativo */
+  /** Si se indica, el sprite se anuncia a lectores de pantalla; si no, es decorativo. */
   title?: string;
 }
 
+/**
+ * Dibuja un sprite pixel-art en SVG con `crispEdges` y rectángulos fusionados por fila.
+ */
 export const PixelSprite = memo(function PixelSprite({
   name,
   size = 48,
@@ -49,6 +55,7 @@ export const PixelSprite = memo(function PixelSprite({
       style={svgStyle}
     >
       {rects.map((r) => (
+        // Altura 1.02 evita grietas subpíxel entre filas al escalar el SVG
         <rect key={`${r.x}-${r.y}-${r.color}`} x={r.x} y={r.y} width={r.w} height={1.02} fill={r.color} />
       ))}
     </svg>

@@ -1,3 +1,9 @@
+/**
+ * Stack de eventos (`EventsStack`): EventBridge Event Bus, SNS, SQS DLQ, notificaciones
+ * asíncronas y recordatorios programados cada hora con EventBridge Scheduler.
+ * Depende de `DataStack` (`workshopsTable`) y exporta `eventBus`, `notificationsTopic`,
+ * `deadLetterQueue`, `notificationsFn`, `remindersFn` y sus CfnOutputs.
+ */
 import * as path from 'path';
 import { CfnOutput, Duration, Stack, type StackProps } from 'aws-cdk-lib';
 import type * as dynamodb from 'aws-cdk-lib/aws-dynamodb';
@@ -16,11 +22,13 @@ import * as ssm from 'aws-cdk-lib/aws-ssm';
 import type { Construct } from 'constructs';
 import type { StageConfig } from './config';
 
+/** Propiedades de entrada para `EventsStack`. */
 export interface EventsStackProps extends StackProps {
   config: StageConfig;
   workshopsTable: dynamodb.ITable;
 }
 
+/** Provisiona mensajería de dominio, manejo de fallos con DLQ y recordatorios programados. */
 export class EventsStack extends Stack {
   public readonly eventBus: events.EventBus;
   public readonly notificationsTopic: sns.Topic;
@@ -32,10 +40,12 @@ export class EventsStack extends Stack {
     super(scope, id, props);
     const { config, workshopsTable } = props;
 
+    // Bus personalizado para eventos de dominio de talleres e inscripciones
     this.eventBus = new events.EventBus(this, 'WorkshopsEventBus', {
       eventBusName: `${config.projectName}-bus-${config.stage}`,
     });
 
+    // SQS DLQ cifrada con TLS obligatorio y retención de 14 días para capturar eventos fallidos
     this.deadLetterQueue = new sqs.Queue(this, 'EventsDeadLetterQueue', {
       queueName: `${config.projectName}-events-dlq-${config.stage}`,
       encryption: sqs.QueueEncryption.SQS_MANAGED,
@@ -44,6 +54,7 @@ export class EventsStack extends Stack {
       removalPolicy: config.removalPolicy,
     });
 
+    // Tópico SNS compartido para notificaciones de negocio y alarmas CloudWatch
     this.notificationsTopic = new sns.Topic(this, 'NotificationsTopic', {
       topicName: `${config.projectName}-notifications-${config.stage}`,
       displayName: `FormacionPro ${config.stage.toUpperCase()}`,
@@ -53,14 +64,14 @@ export class EventsStack extends Stack {
       this.notificationsTopic.addSubscription(new subscriptions.EmailSubscription(config.alertEmail));
     }
 
-    // Free SSM Parameter Store for non-sensitive notification channel configuration
+    // SSM Parameter Store estándar (gratuito) para configuración no sensible del canal activo
     new ssm.StringParameter(this, 'NotificationChannelParam', {
       parameterName: `/${config.projectName}/${config.stage}/notifications/channel`,
       stringValue: 'sns',
       description: 'Active notification channel (sns or webhook)',
     });
 
-    // Optional Secrets Manager secret (disabled by default in dev to stay $0 Free Tier)
+    // Secreto opcional en Secrets Manager (deshabilitado en dev para mantener costo $0 en Capa Gratuita)
     if (config.enableSecretsManager) {
       new secretsmanager.Secret(this, 'ExternalWebhookSecret', {
         secretName: `${config.projectName}/${config.stage}/webhook-credentials`,
@@ -79,6 +90,7 @@ export class EventsStack extends Stack {
       removalPolicy: config.removalPolicy,
     });
 
+    // Lambda ARM64 que procesa eventos de dominio con 2 reintentos asíncronos y respaldo en DLQ
     this.notificationsFn = new NodejsFunction(this, 'NotificationsFunction', {
       functionName: `${config.projectName}-notifications-${config.stage}`,
       projectRoot: path.join(__dirname, '../../backend'),
@@ -105,8 +117,10 @@ export class EventsStack extends Stack {
       },
     });
 
+    // Mínimo privilegio IAM: solo sns:Publish sobre el tópico de notificaciones
     this.notificationsTopic.grantPublish(this.notificationsFn);
 
+    // Regla EventBridge: enruta eventos de dominio a notificationsFn (3 reintentos, máx. 1 h y DLQ)
     new events.Rule(this, 'WorkshopDomainEventsRule', {
       ruleName: `${config.projectName}-domain-events-${config.stage}`,
       eventBus: this.eventBus,
@@ -135,6 +149,7 @@ export class EventsStack extends Stack {
       removalPolicy: config.removalPolicy,
     });
 
+    // Lambda ARM64 que busca talleres próximos (24 h) y despacha recordatorios por SNS
     this.remindersFn = new NodejsFunction(this, 'RemindersFunction', {
       functionName: `${config.projectName}-reminders-${config.stage}`,
       projectRoot: path.join(__dirname, '../../backend'),
@@ -160,10 +175,11 @@ export class EventsStack extends Stack {
       },
     });
 
+    // Mínimo privilegio IAM: lectura/escritura en DynamoDB y publicación en SNS
     workshopsTable.grantReadWriteData(this.remindersFn);
     this.notificationsTopic.grantPublish(this.remindersFn);
 
-    // Least-privilege IAM role for EventBridge Scheduler with confused deputy protection
+    // Rol IAM de mínimo privilegio para EventBridge Scheduler con protección confused deputy (aws:SourceAccount)
     const schedulerRole = new iam.Role(this, 'ReminderSchedulerRole', {
       assumedBy: new iam.ServicePrincipal('scheduler.amazonaws.com', {
         conditions: {
@@ -177,6 +193,7 @@ export class EventsStack extends Stack {
     this.remindersFn.grantInvoke(schedulerRole);
     this.deadLetterQueue.grantSendMessages(schedulerRole);
 
+    // Programación horaria (ventana flexible de 5 min) con 3 reintentos, máx. 1 h y respaldo en DLQ
     new scheduler.CfnSchedule(this, 'WorkshopReminderSchedule', {
       name: `${config.projectName}-reminders-24h-${config.stage}`,
       description: 'Checks every hour for workshops starting in 24 hours and sends reminders via SNS',
